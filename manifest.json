@@ -6,7 +6,7 @@
     "js": "dist/index.js",
     "css": "dist/style.css",
     "author": "bmen25124",
-    "version": "0.2.0",
+    "version": "0.2.3",
     "homePage": "https://github.com/bmen25124/SillyTavern-Magic-Translation",
     "hooks": {
         "enable": "onEnable",

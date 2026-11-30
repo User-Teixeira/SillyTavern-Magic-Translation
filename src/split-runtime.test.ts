@@ -115,18 +115,24 @@ describe('split runtime', () => {
     expect(state.message.mes).toBe('First!\nSecond!\n');
   });
 
-  it('starts before an excluded block closes and reuses early results on finalization', async () => {
+  it('starts before a tag block closes, translates that block once and excludes it from references', async () => {
     const { state, host, translate, runtime } = setup();
+    const tagged = '<secret>status source\ntranslate me</secret>';
+    translate.mockImplementation(async (source) =>
+      source === tagged ? '<secret>번역된 상태</secret>' : source.toUpperCase(),
+    );
     runtime.generationStarted('normal');
-    runtime.stream('First!\n<secret>private', 0, 'normal');
+    runtime.stream('First!\n<secret>status source', 0, 'normal');
     expect(translate).toHaveBeenCalledTimes(1);
-    state.message.mes = 'First!\n<secret>private\nnever send</secret>Second!\n';
+    state.message.mes = 'First!\n' + tagged + 'Second!\n';
     runtime.stream(state.message.mes, 0, 'normal');
     runtime.rendered(0);
     await tick();
-    expect(translate.mock.calls.flatMap((call) => call.slice(0, 2)).join('')).not.toContain('private');
-    expect(host.save).toHaveBeenCalledWith(0, 'FIRST!\n<secret>private\nnever send</secret>SECOND!\n');
-    expect(translate).toHaveBeenCalledTimes(2);
+    expect(translate.mock.calls[1][0]).toBe(tagged);
+    expect(translate.mock.calls.every((call) => !call[1].includes('<secret>'))).toBe(true);
+    expect(translate.mock.calls.every((call) => !call[1].includes('status source'))).toBe(true);
+    expect(host.save).toHaveBeenCalledWith(0, 'FIRST!\n<secret>번역된 상태</secret>SECOND!\n');
+    expect(translate).toHaveBeenCalledTimes(3);
   });
 
   it.each(['chat', 'message', 'swipe'] as const)('ignores late completion after a %s change', async (kind) => {

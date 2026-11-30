@@ -36,7 +36,7 @@ const upstream = createServer(async (req, res) => {
     const emit = (content) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`);
     emit(alpha);
     setTimeout(() => emit(beta), 80);
-    setTimeout(() => emit('<secret>MOCK_STATUS_KEEP_RAW'), 110);
+    setTimeout(() => emit('<secret>MOCK_STATUS_TRANSLATE'), 110);
     setTimeout(() => emit('</secret>'), 1500);
     setTimeout(() => {
       emit('End.');
@@ -51,7 +51,9 @@ const upstream = createServer(async (req, res) => {
           ? 'First translation'
           : input.includes('Beta source')
             ? 'Second translation'
-            : 'Final translation';
+            : input.includes('MOCK_STATUS_TRANSLATE')
+              ? '<secret>Translated status</secret>'
+              : 'Final translation';
     setTimeout(
       () => {
         res.setHeader('Content-Type', 'application/json');
@@ -249,6 +251,11 @@ try {
       saved: ctx.chat.at(-1).extra.display_text,
       panels: document.querySelectorAll('.magic_translation_preview').length,
       header: body.closest('.mes').querySelector('.ch_name')?.textContent,
+      markers: [...body.querySelectorAll('.magic_translation_part_status')].map((marker) => ({
+        text: marker.textContent,
+        align: getComputedStyle(marker).textAlign,
+        width: marker.getBoundingClientRect().width,
+      })),
     };
   });
   assert.ok(partial.text.indexOf('Alpha source') < partial.text.indexOf('Second translation'));
@@ -256,6 +263,10 @@ try {
   assert.ok(!partial.header.includes('Second translation'));
   assert.equal(partial.saved, undefined);
   assert.equal(partial.panels, 0);
+  assert.deepEqual(partial.markers.map((marker) => marker.text), ['ˋ°•*⁀➷ 📨 1/…']);
+  assert.ok(partial.markers.every((marker) => marker.align === 'right' && marker.width > 0));
+  assert.ok(!partial.source.includes('📨'));
+  await page.screenshot({ path: artifacts + '/desktop-pending-parts.png' });
   check('out-of-order chunk replaces its own source span inside the bubble without changing saved source', partial);
   await page.waitForFunction(
     () => [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.textContent.includes('First translation'),
@@ -273,7 +284,7 @@ try {
   assert.equal(live.active, true);
   assert.ok(live.text.indexOf('First translation') < live.text.indexOf('Second translation'));
   assert.ok(live.streamResult.includes('<secret>') && !live.streamResult.includes('</secret>'));
-  check('real main stream overlaps translation while a protected tag block is still unclosed', live);
+  check('real main stream overlaps translation while a tag block is still unclosed', live);
   await page.screenshot({ path: artifacts + '/desktop-live.png' });
   await page.waitForFunction(() => window.__generationDone || window.__generationError, null, { timeout: 30000 });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -290,6 +301,7 @@ try {
       visibleText: body.textContent,
       inlineActive: body.hasAttribute('data-magic-translation-inline'),
       panels: document.querySelectorAll('.magic_translation_preview').length,
+      markers: body.querySelectorAll('.magic_translation_part_status').length,
     };
   });
   assert.equal(saved.error, undefined);
@@ -300,11 +312,17 @@ try {
   assert.ok(saved.display.indexOf('First translation') < saved.display.indexOf('Second translation'));
   assert.equal(saved.swipeDisplay, saved.display);
   assert.equal(saved.panels, 0);
+  assert.equal(saved.markers, 0);
+  assert.ok(!saved.display.includes('📨'));
   assert.equal(saved.inlineActive, false);
-  assert.ok(saved.display.includes('<secret>MOCK_STATUS_KEEP_RAW</secret>'));
+  assert.ok(saved.display.includes('<secret>Translated status</secret>'));
   const liveRequests = requests.filter((request) => !request.stream);
-  assert.equal(liveRequests.length, 3, 'Early results should not be translated again at EOF');
-  assert.ok(liveRequests.every((request) => !JSON.stringify(request.messages).includes('MOCK_STATUS_KEEP_RAW')));
+  assert.equal(liveRequests.length, 4, 'Early results should not be translated again at EOF');
+  assert.equal(
+    liveRequests.filter((request) => JSON.stringify(request.messages).includes('<secret>MOCK_STATUS_TRANSLATE</secret>'))
+      .length,
+    1,
+  );
   assert.ok(
     saved.visibleText.includes('First translation') &&
       saved.visibleText.includes('Second translation') &&
@@ -326,6 +344,44 @@ try {
   await page.waitForFunction(() => SillyTavern.getContext().chat.at(-1).extra.display_text === 'Final translation');
   assert.equal(requests.length - beforeManual, 1);
   check('short manual translation uses the same engine with one request');
+  const userTranslation = await page.evaluate(async () => {
+    const ctx = SillyTavern.getContext();
+    ctx.extensionSettings.magicTranslation.autoMode = 'inputs';
+    document.querySelector('#send_textarea').value = 'USER_SOURCE_KEEP_ORIGINAL';
+    await ctx.generate('normal');
+    const id = ctx.chat.findIndex((message) => message.is_user && message.mes === 'USER_SOURCE_KEEP_ORIGINAL');
+    const message = ctx.chat[id];
+    window.__userTranslationId = id;
+    return {
+      source: message?.mes,
+      display: message?.extra?.display_text,
+      visible: document.querySelector(`#chat .mes[mesid="${id}"] .mes_text`)?.textContent,
+    };
+  });
+  assert.equal(userTranslation.source, 'USER_SOURCE_KEEP_ORIGINAL');
+  assert.equal(userTranslation.display, 'Final translation');
+  assert.equal(userTranslation.visible, 'Final translation');
+  const mainRequest = requests.filter((request) => request.stream).at(-1);
+  assert.ok(mainRequest.messages.filter((message) => message.role === 'user').at(-1).content.includes('USER_SOURCE_KEEP_ORIGINAL'));
+  check('automatic user translation preserves its source and sends the original to the main model', userTranslation);
+  await page.evaluate(() => {
+    document.querySelector(`#chat .mes[mesid="${window.__userTranslationId}"] .mes_magic_translation_button`).click();
+  });
+  await page.waitForFunction(() => {
+    const message = SillyTavern.getContext().chat[window.__userTranslationId];
+    return message.extra.display_text === undefined &&
+      document.querySelector(`#chat .mes[mesid="${window.__userTranslationId}"] .mes_text`).textContent === 'USER_SOURCE_KEEP_ORIGINAL';
+  });
+  await page.evaluate(() => {
+    const ctx = SillyTavern.getContext();
+    ctx.extensionSettings.magicTranslation.autoMode = 'none';
+    document.querySelector(`#chat .mes[mesid="${window.__userTranslationId}"] .mes_magic_translation_button`).click();
+  });
+  await page.waitForFunction(() => {
+    const message = SillyTavern.getContext().chat[window.__userTranslationId];
+    return message.mes === 'USER_SOURCE_KEEP_ORIGINAL' && message.extra.display_text === 'Final translation';
+  });
+  check('user globe button restores the original and manual retranslation leaves it intact');
   await page.evaluate(async () => {
     await SillyTavern.getContext().saveChat();
     SillyTavern.getContext().saveSettingsDebounced();
@@ -383,6 +439,8 @@ try {
     const settings = ctx.extensionSettings.magicTranslation;
     settings.autoMode = 'none';
     await ctx.selectCharacterById(0);
+    const user = ctx.chat.find((message) => message.is_user && message.mes === 'USER_SOURCE_KEEP_ORIGINAL');
+    window.__restoredUserTranslation = { source: user?.mes, display: user?.extra?.display_text };
     Object.assign(settings, {
       autoMode: 'responses',
       splitChunkChars: 100,
@@ -407,6 +465,10 @@ try {
         window.__mobileError = e.message;
       });
   });
+  const restoredUser = await mobile.evaluate(() => window.__restoredUserTranslation);
+  assert.equal(restoredUser.source, 'USER_SOURCE_KEEP_ORIGINAL');
+  assert.equal(restoredUser.display, 'Final translation');
+  check('reloading the saved chat retains the user original and separate translation', restoredUser);
   await mobile.waitForFunction(
     () => [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.textContent.includes('First translation'),
     null,
@@ -457,10 +519,12 @@ try {
       text: body.textContent,
       active: body.hasAttribute('data-magic-translation-inline'),
       display: ctx.chat.at(-1).extra.display_text,
+      markers: body.querySelectorAll('.magic_translation_part_status').length,
     };
   });
   assert.equal(disabled.active, false);
   assert.equal(disabled.display, undefined);
+  assert.equal(disabled.markers, 0);
   assert.ok(
     disabled.text.includes('Alpha source') &&
       disabled.text.includes('Beta source') &&

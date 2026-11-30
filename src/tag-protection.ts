@@ -1,4 +1,4 @@
-/** Protect literal HTML/XML-style tag blocks; no user rules or regex engine. */
+/** Scan literal HTML/XML-style blocks for intact splitting and reference exclusion. */
 const voidTags = new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
 const letter = (ch: string) => /[A-Za-z]/.test(ch);
 const nameChar = (ch: string) => /[A-Za-z0-9_:.-]/.test(ch);

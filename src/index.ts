@@ -1,4 +1,4 @@
-import { context, extensionName, st_updateMessageBlock } from './config.js';
+import { extensionName, st_updateMessageBlock } from './config.js';
 import { sendGenerateRequest } from './generate.js';
 import { ExtensionResources } from './resources.js';
 import { syncTranslationToSwipe } from './message-state.js';
@@ -45,7 +45,7 @@ function makeTranslator(id: number) {
   }));
   const nextContext = createSplitContext(previous, options.splitContextChars, options.splitUseContext);
   return async (source: string, prior: string, signal: AbortSignal) => {
-    const prompt = renderPromptTemplate(options.prompt, source, nextContext(referenceText(prior)).previousSource);
+    const prompt = renderPromptTemplate(options.prompt, source, nextContext(prior).previousSource);
     const response = await sendGenerateRequest(options.profile, prompt, signal);
     if (signal.aborted || response === null) return null;
     if (!options.filterCodeBlock) return response;
@@ -57,18 +57,15 @@ async function saveTranslation(id: number, text: string): Promise<void> {
   const ctx = current();
   const message = ctx.chat[id];
   if (!message) return;
-  if (message.is_user) message.mes = text;
-  else {
-    if (!message.extra || typeof message.extra !== 'object') message.extra = {};
-    Object.defineProperty(message.extra, 'display_text', {
-      value: text,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-    message.extra.magic_translation = true;
-    ownDisplays.set(message, { swipe: message.swipe_id, text });
-  }
+  if (!message.extra || typeof message.extra !== 'object') message.extra = {};
+  Object.defineProperty(message.extra, 'display_text', {
+    value: text,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  message.extra.magic_translation = true;
+  ownDisplays.set(message, { swipe: message.swipe_id, text });
   syncTranslationToSwipe(message);
   st_updateMessageBlock(id, message);
   await ctx.saveChat();
@@ -83,15 +80,18 @@ function completed(id: number, auto: boolean): void {
     data,
   );
 }
+function hasOwnTranslation(message: any): boolean {
+  if (typeof message.extra?.display_text !== 'string') return false;
+  const owned = ownDisplays.get(message);
+  return owned
+    ? owned.swipe === message.swipe_id && message.extra.display_text === owned.text
+    : message.extra.magic_translation === true;
+}
 async function translateButton(id: number): Promise<void> {
   const message = current().chat[id];
   if (!message || !runtime) return;
   if (runtime.stop(id)) return;
-  const owned = ownDisplays.get(message);
-  if (
-    (owned && owned.swipe === message.swipe_id && message.extra?.display_text === owned.text) ||
-    (!owned && message.extra?.magic_translation === true)
-  ) {
+  if (hasOwnTranslation(message)) {
     delete message.extra.display_text;
     delete message.extra.magic_translation;
     ownDisplays.delete(message);
@@ -195,6 +195,18 @@ async function initialize(token: number): Promise<void> {
     );
   });
   const events = ctx.eventTypes ?? ctx.event_types ?? {};
+  if (events.MESSAGE_UPDATED)
+    resources.listen(ctx.eventSource, events.MESSAGE_UPDATED, (id: number) => {
+      const message = current().chat[id];
+      if (!message || !hasOwnTranslation(message)) return;
+      // ST renders the edited source before this event. Keep the saved translation visible,
+      // but leave an open editor (including auto-save) under ST's control.
+      if (
+        document.querySelector(`#chat .mes[mesid="${id}"] .edit_textarea, #chat .mes[mesid="${id}"] .mes_edit_textarea`)
+      )
+        return;
+      st_updateMessageBlock(id, message);
+    });
   for (const name of ['CHARACTER_MESSAGE_RENDERED', 'USER_MESSAGE_RENDERED'])
     if (events[name])
       resources.listen(
