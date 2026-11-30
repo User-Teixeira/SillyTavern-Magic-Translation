@@ -1,3 +1,5 @@
+import { firstProtectedSpan, ProtectedRange } from './split-protection.js';
+
 export type SplitBoundary = 'sentence' | 'line' | 'paragraph';
 
 export interface SplitOptions {
@@ -109,6 +111,7 @@ interface Chunk {
   source: string;
   previousSource: string;
   translation?: string;
+  preserved?: boolean;
 }
 
 export interface SplitCallbacks {
@@ -138,10 +141,12 @@ export class SplitTranslation {
   private active = 0;
   private sealed = false;
   private settled = false;
+  private referenceSource = '';
 
   constructor(
     private options: SplitOptions,
     private callbacks: SplitCallbacks,
+    private protectedRanges: ProtectedRange[] = [],
   ) {
     this.completion = new Promise((resolve) => {
       this.resolve = resolve;
@@ -152,25 +157,52 @@ export class SplitTranslation {
   accepts(text: string): boolean {
     // Only submitted text is immutable. Providers and ST may still clean up the
     // unsent tail (e.g. remove a final stop marker or trim trailing whitespace).
-    return text.startsWith(this.source.slice(0, this.consumed));
+    const prefix = this.source.slice(0, this.consumed);
+    return text.startsWith(prefix) || (prefix.startsWith(text) && /^\s*$/.test(prefix.slice(text.length)));
   }
 
   update(text: string, final = false): boolean {
     if (this.sealed || this.settled) return false;
     if (!this.accepts(text)) return false;
+    // ST can trim the final newline after its text has already been translated.
+    // Reconcile only an all-whitespace suffix, never edits to submitted content.
+    if (text.length < this.consumed) {
+      let remove = this.consumed - text.length;
+      for (let i = this.chunks.length - 1; remove > 0 && i >= 0; i--) {
+        const chunk = this.chunks[i];
+        const length = Math.min(remove, chunk.source.length);
+        chunk.source = chunk.source.slice(0, chunk.source.length - length);
+        remove -= length;
+        if (chunk.translation !== undefined)
+          chunk.translation =
+            chunk.preserved || !chunk.source.trim()
+              ? chunk.source
+              : chunk.translation.trimEnd() + (chunk.source.match(/\s*$/)?.[0] ?? '');
+      }
+      this.consumed = text.length;
+    }
     this.source = text;
     let remaining = text.slice(this.consumed);
     for (;;) {
-      const end = findSplitBoundary(remaining, this.options) || (final ? remaining.length : 0);
+      const span = firstProtectedSpan(remaining, this.protectedRanges);
+      const plainEnd = span?.start ?? remaining.length;
+      const plain = remaining.slice(0, plainEnd);
+      const preserved = span?.start === 0;
+      const dispatchPrefix = span && !span.partial;
+      const end = preserved
+        ? (span.end ?? (final ? remaining.length : 0))
+        : findSplitBoundary(plain, this.options) || (dispatchPrefix || final ? plainEnd : 0);
       if (!end) break;
       const source = remaining.slice(0, end);
       this.chunks.push({
         source,
-        previousSource:
-          this.options.contextChars === 0
-            ? ''
-            : text.slice(Math.max(0, this.consumed - this.options.contextChars), this.consumed),
+        preserved,
+        // Preserved structures are never sent as source or as previous-source context.
+        ...(preserved ? { translation: source } : {}),
+        previousSource: this.options.contextChars === 0 ? '' : this.referenceSource.slice(-this.options.contextChars),
       });
+      if (!preserved && this.options.contextChars > 0)
+        this.referenceSource = (this.referenceSource + source).slice(-this.options.contextChars);
       this.consumed += end;
       remaining = text.slice(this.consumed);
     }
@@ -194,6 +226,7 @@ export class SplitTranslation {
     if (this.settled) return;
     while (this.active < this.options.concurrency && this.next < this.chunks.length) {
       const chunk = this.chunks[this.next++];
+      if (chunk.preserved) continue;
       this.active += 1;
       void this.run(chunk);
     }

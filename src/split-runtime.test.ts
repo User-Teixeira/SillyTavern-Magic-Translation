@@ -9,7 +9,6 @@ function setup() {
     enabled: true,
     automatic: true,
     chatId: 'chat-a',
-    defer: false,
     message: { mes: 'First!\nSecond!\n', swipe_id: 0 } as SplitMessage,
   };
   const translate = jest.fn<Promise<string | null>, [string, string, AbortSignal]>(async (text) => text.toUpperCase());
@@ -19,8 +18,8 @@ function setup() {
     options: () => ({ ...DEFAULT_SPLIT_OPTIONS, chunkChars: 5 }),
     chatId: () => state.chatId,
     message: () => state.message,
-    source: (message) => message.mes.replace(/<secret>[\s\S]*?<\/secret>/g, ''),
-    deferStreaming: () => state.defer,
+    source: (message) => message.mes,
+    protection: () => [{ start: '<secret>', end: '</secret>', ignoreCase: false }],
     translator: () => translate,
     started: jest.fn(),
     ended: jest.fn(),
@@ -117,17 +116,17 @@ describe('split runtime', () => {
     expect(state.message.mes).toBe('First!\nSecond!\n');
   });
 
-  it('defers regex-filtered output until completion, including context', async () => {
+  it('starts before an excluded block closes and reuses early results on finalization', async () => {
     const { state, host, translate, runtime } = setup();
-    state.defer = true;
     runtime.generationStarted('normal');
     runtime.stream('First!\n<secret>private', 0, 'normal');
-    expect(translate).not.toHaveBeenCalled();
+    expect(translate).toHaveBeenCalledTimes(1);
     state.message.mes = 'First!\n<secret>private\nnever send</secret>Second!\n';
     runtime.rendered(0);
     await tick();
     expect(translate.mock.calls.flatMap((call) => call.slice(0, 2)).join('')).not.toContain('private');
-    expect(host.save).toHaveBeenCalledWith(0, 'FIRST!\nSECOND!\n');
+    expect(host.save).toHaveBeenCalledWith(0, 'FIRST!\n<secret>private\nnever send</secret>SECOND!\n');
+    expect(translate).toHaveBeenCalledTimes(2);
   });
 
   it.each(['chat', 'message', 'swipe'] as const)('ignores late completion after a %s change', async (kind) => {
@@ -175,11 +174,14 @@ describe('split runtime', () => {
     expect(host.done).toHaveBeenCalledWith(0, false);
   });
 
-  it('waits for final text after a stream prefix rewrite', async () => {
-    const { state, host, runtime } = setup();
+  it('restarts a rewritten stream immediately instead of waiting for final text', async () => {
+    const { state, host, translate, runtime } = setup();
     runtime.generationStarted('normal');
     runtime.stream('Wrong!\n', 0, 'normal');
     runtime.stream('Correct!\n', 0, 'normal');
+    expect(translate).toHaveBeenCalledTimes(2);
+    expect(translate.mock.calls[0][2].aborted).toBe(true);
+    expect(translate.mock.calls[1][0]).toBe('Correct!\n');
     state.message.mes = 'Correct!\n';
     runtime.rendered(0);
     await tick();

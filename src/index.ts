@@ -9,6 +9,7 @@ import { renderPromptTemplate } from './prompt.js';
 import { createSplitContext } from './split-context.js';
 import {
   bindSplitSettings,
+  currentProtectedRanges,
   DEFAULT_SPLIT_SETTINGS,
   installSplitTranslation,
   SplitSettings,
@@ -16,6 +17,7 @@ import {
 import { SplitRuntime } from './split-runtime.js';
 import { ExtensionResources } from './resources.js';
 import { chatIdentity, syncTranslationToSwipe } from './message-state.js';
+import { referenceText } from './split-protection.js';
 // This import is resolved from dist/index.js at runtime by SillyTavern.
 // @ts-ignore
 import { getRegexedString, regex_placement } from '../../../regex/engine.js';
@@ -36,7 +38,7 @@ interface ExtensionSettings extends SplitSettings {
   promptPresets: Record<string, PromptPreset>;
 }
 
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 const FORMAT_VERSION = 'F_1.0';
 
 const DEFAULT_PROMPT = `# Task: Translate Text
@@ -176,7 +178,6 @@ async function initUI(token: number) {
     resources,
     settings: () => settingsManager.getSettings(),
     automatic: () => isEnabled() && incomingTypes.includes(settingsManager.getSettings().autoMode),
-    filter: getMessageTextForTranslation,
     translator: createSplitTranslator,
     controllers: messageTranslationControllers,
     button: setTranslationButtonState,
@@ -319,8 +320,6 @@ async function initUI(token: number) {
       messageTranslationControllers.delete(id);
       setTranslationButtonState(id, false);
     });
-
-
 }
 
 async function initSettings(token: number) {
@@ -488,17 +487,23 @@ interface SplitPromptContext {
 function createSplitTranslator(messageId: number) {
   const settings = structuredClone(settingsManager.getSettings());
   const chat = SillyTavern.getContext().chat;
+  const protectedRanges = currentProtectedRanges();
   // Snapshot only the two preceding, prompt-filtered messages in chronological order.
   const start = Math.max(0, messageId - 2);
   const history = structuredClone(chat.slice(start, messageId)).map((message: any, index: number) => ({
     ...message,
-    mes: getMessageTextForTranslation(message, messageId - (start + index)),
+    mes: referenceText(getMessageTextForTranslation(message, messageId - (start + index)), protectedRanges),
   }));
   const nextContext = createSplitContext(history, settings.splitContextChars, settings.splitUseContext);
   const filteredMessage = { ...structuredClone(chat[messageId]), mes: '' };
-  return (text: string, previousSource: string, signal: AbortSignal) => {
+  return (source: string, previousSource: string, signal: AbortSignal) => {
+    const text = getMessageTextForTranslation({ ...filteredMessage, mes: source });
+    // A fully excluded segment is preserved in the display and costs no API call.
+    if (!text.trim()) return Promise.resolve(source);
     // Calls begin in source order even when requests finish in a different order.
-    const reference = nextContext(previousSource);
+    const reference = nextContext(
+      referenceText(getMessageTextForTranslation({ ...filteredMessage, mes: previousSource }), protectedRanges),
+    );
     const filteredChat = reference.history;
     const extraParams: Record<string, string> = {};
     // Old custom history placeholders must also be empty when context is disabled.
@@ -643,10 +648,7 @@ async function translateText(
  * @param messageId ID of a message already present in chat.
  * @param type userInput: sent user message; incomingMessage: displayed chat message.
  */
-async function generateMessage(
-  messageId: number,
-  type: 'userInput' | 'incomingMessage',
-): Promise<boolean> {
+async function generateMessage(messageId: number, type: 'userInput' | 'incomingMessage'): Promise<boolean> {
   if (!isEnabled()) return false;
   const token = resources.generation;
   const ownerChat = chatIdentity(SillyTavern.getContext());
@@ -912,9 +914,7 @@ export function onDisable(): void {
   splitRuntime = undefined;
   initialized = false;
   $(document).off('.magicTranslation');
-  $(
-    '.magic-translation-settings, .mes_magic_translation_button, .magic_translation_preview',
-  ).remove();
+  $('.magic-translation-settings, .mes_magic_translation_button, .magic_translation_preview').remove();
 }
 
 export const onDelete = onDisable;

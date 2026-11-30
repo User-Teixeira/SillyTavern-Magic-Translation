@@ -45,7 +45,9 @@
                         Uncheck Use previous context to omit both references.
                         Response splitting only; sent user-message translation stays unchanged.
                         Live translation requires streaming and automatic response translation.
-                        Applicable prompt regexes defer translation until the full response is filtered.
+                        Prompt regexes run per segment without waiting for the whole response.
+                        Protected structures stay unchanged; unfinished protected tails wait locally.
+                        Regexes spanning multiple segments can differ from whole-message filtering.
                         Repeated instructions and context can increase API usage.
                     </small>
                 </div>

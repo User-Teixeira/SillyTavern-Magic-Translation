@@ -36,6 +36,8 @@ const upstream = createServer(async (req, res) => {
     const emit = (content) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`);
     emit(alpha);
     setTimeout(() => emit(beta), 80);
+    setTimeout(() => emit('<secret>MOCK_STATUS_KEEP_RAW'), 110);
+    setTimeout(() => emit('</secret>'), 1500);
     setTimeout(() => {
       emit('End.');
       res.end('data: [DONE]\n\n');
@@ -154,7 +156,8 @@ try {
       await manager.enableExtension('third-party/SillyTavern-Magic-Translation', false);
       await module.onEnable();
       if (document.querySelectorAll('.magic-translation-settings').length !== 1) throw new Error('Duplicate settings');
-      if (document.querySelectorAll('#magic_translate_wand_container').length !== 1) throw new Error('Duplicate menu');
+      if (document.querySelectorAll('#magic_translate_wand_container').length !== 0)
+        throw new Error('Retired composer menu');
     }
     await ctx.eventSource.emit(ctx.eventTypes.STREAM_TOKEN_RECEIVED, 'sentinel');
     ctx.eventSource.removeListener(ctx.eventTypes.STREAM_TOKEN_RECEIVED, sentinel);
@@ -168,6 +171,23 @@ try {
     (await import('/scripts/power-user.js')).power_user.stream_fade_in = fadeIn;
     window.__hostReview = { core };
     const settings = ctx.extensionSettings.magicTranslation;
+    ctx.extensionSettings.regex = [
+      {
+        id: 'review-excluded-status',
+        scriptName: 'Review protected status',
+        findRegex: '/<secret>[\\s\\S]*?<\\/secret>/g',
+        replaceString: '',
+        trimStrings: [],
+        placement: [2],
+        disabled: false,
+        markdownOnly: false,
+        promptOnly: true,
+        runOnEdit: true,
+        substituteRegex: 0,
+        minDepth: null,
+        maxDepth: null,
+      },
+    ];
     settings.autoMode = 'none';
     settings.promptPresets.default.content = 'Translate only this fragment into English: {{prompt}}';
     // The initial application load owns the character-list refresh. Do not race a second refresh.
@@ -258,11 +278,14 @@ try {
     done: window.__generationDone,
     active: !!SillyTavern.getContext().streamingProcessor,
     text: [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.textContent,
+    source: SillyTavern.getContext().chat.at(-1).mes,
+    streamResult: SillyTavern.getContext().streamingProcessor?.result,
   }));
   assert.equal(live.done, false);
   assert.equal(live.active, true);
   assert.ok(live.text.indexOf('First translation') < live.text.indexOf('Second translation'));
-  check('real main stream overlaps translation inside the message body', live);
+  assert.ok(live.streamResult.includes('<secret>') && !live.streamResult.includes('</secret>'));
+  check('real main stream overlaps translation while a prompt-regex exclusion is still unclosed', live);
   await page.screenshot({ path: artifacts + '/desktop-live.png' });
   await page.waitForFunction(() => window.__generationDone || window.__generationError, null, { timeout: 30000 });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -288,6 +311,10 @@ try {
   assert.equal(saved.swipeDisplay, saved.display);
   assert.equal(saved.panels, 0);
   assert.equal(saved.inlineActive, false);
+  assert.ok(saved.display.includes('<secret>MOCK_STATUS_KEEP_RAW</secret>'));
+  const liveRequests = requests.filter((request) => !request.stream);
+  assert.equal(liveRequests.length, 3, 'Early results should not be translated again at EOF');
+  assert.ok(liveRequests.every((request) => !JSON.stringify(request.messages).includes('MOCK_STATUS_KEEP_RAW')));
   assert.ok(
     saved.visibleText.includes('First translation') &&
       saved.visibleText.includes('Second translation') &&
