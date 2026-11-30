@@ -9,7 +9,7 @@ A [SillyTavern](https://docs.sillytavern.app/) extension that provides real-time
 *   **Real-time Translation:** Translate chat messages using any configured LLM.
 *   **Configurable API:** Uses SillyTavern's built-in [Connection Profiles](https://docs.sillytavern.app/usage/core-concepts/connection-profiles/).
 *   **Customizable Prompts:** Create and manage multiple prompt presets to fine-tune translation results.
-*   **Automatic Translation:** Automatically translate incoming responses, outgoing messages, or both.
+*   **Automatic Translation:** Automatically translate incoming responses, sent user messages, or both.
 *   **Manual Translation:** On-demand translation via a button on each message or with slash commands.
 *   **Optional Split Translation:** Translate response parts in parallel, replacing translated parts inside the message body while the main model is streaming. Disabled by default.
 *   **Slash Commands:**
@@ -21,7 +21,7 @@ A [SillyTavern](https://docs.sillytavern.app/) extension that provides real-time
 Install via the SillyTavern extension installer:
 
 ```txt
-https://github.com/bmen25124/SillyTavern-Magic-Translation
+https://github.com/User-Teixeira/SillyTavern-Magic-Translation
 ```
 
 ## How to Use
@@ -34,7 +34,7 @@ https://github.com/bmen25124/SillyTavern-Magic-Translation
     *   Go to the **Extensions** tab (the plug icon on the right sidebar) and find the **Magic Translation** settings panel.
     *   **Connection Profile:** Select the profile you configured in the previous step.
     *   **Target Language:** Choose the language you want messages translated into.
-    *   **Auto Mode:** Select if you want automatic translation for incoming messages (`Responses`), outgoing messages (`Inputs`), or `Both`. Leave as `None` for manual-only translation.
+    *   **Auto Mode:** Select if you want automatic translation for incoming messages (`Responses`), sent user messages (`Inputs`), or `Both`. Leave as `None` for manual-only translation.
 
 3.  **Translate Messages:**
     *   **Manual:** Click the **globe icon** on any chat message to translate it.
@@ -54,14 +54,14 @@ https://github.com/bmen25124/SillyTavern-Magic-Translation
 *   **Auto Mode:**
     *   `None`: Manual translation only.
     *   `Responses`: Automatically translate messages from the character.
-    *   `Inputs`: Automatically translate your messages before sending.
-    *   `Both`: Translate both incoming and outgoing messages.
+    *   `Inputs`: Automatically translate sent user messages when they are rendered.
+    *   `Both`: Translate responses and sent user messages.
 
 ## Split translation (optional)
 
 Enable **Split translation (including live streaming)** in the extension settings.
 The default is **off**, which retains the existing whole-message translation path,
-input prompt, prompt regex filtering, connection profile preset parameters and stop button.
+sent user-message translation, prompt regex filtering, connection profile preset parameters and stop button.
 Saved profiles and prompts are not reset.
 
 * **Target characters per part:** 2,000 by default (100–20,000). This is a target,
@@ -70,9 +70,22 @@ Saved profiles and prompts are not reset.
 * **Split boundary:** line (default), paragraph or sentence. Text without a suitable
   boundary is held until a boundary arrives or generation ends.
 * **Concurrent translation requests:** 2 by default (1–8).
-* **Previous source characters for context:** 1,000 by default (0–10,000). Set to
-  zero to omit this additional context. Custom prompts can place it with
-  `{{previous_source}}`; otherwise it is prepended as reference-only text.
+* **Use previous context:** on by default, with a separate checkbox to disable all split
+  references without losing the saved character limit. This affects split translation only.
+* **Reference characters:** 1,000 by default (0–10,000); zero also disables references.
+  For the first translated part, take the two messages immediately before the current
+  message, filter them with the existing prompt regexes, concatenate their source text
+  chronologically, and retain the final N characters. A short user message therefore
+  leaves room for the preceding AI answer. Message separators count toward the text
+  budget; speaker labels are small additional overhead. Only available messages are used.
+  For later parts, use the preceding N source characters of the current message.
+  This does not wait for any earlier translation result or add API requests.
+  Custom prompts can place the reference with `{{previous_source}}`; otherwise it is
+  prepended as reference-only text. The stock prompt already renders the bounded history
+  for the first part, so that reference is not automatically inserted twice.
+  In split mode, `{{chat}}` and historical `{{chat_N}}` placeholders expose only the
+  bounded first-part history; they are empty for subsequent parts or when context is off.
+  `{{prompt}}`, `{{message.mes}}`, and `{{chat_1}}` always contain only the current part.
 
 For live translation, enable streaming on the **main chat connection** and select
 automatic response translation (`Responses` or `Both`). Completed parts replace
@@ -81,8 +94,15 @@ newly arriving text remain in the source language. The mixed display uses the
 host formatting pipeline; no separate preview panel is added. After all parts
 finish, the normal formatted translation is saved in `extra.display_text`; the original
 `mes` is preserved for the model. Manual and non-streaming response translations
-also use the split queue when this option is on. Input translation retains its
-existing single-request behavior, including the input button's separate prompt.
+also use the split queue when this option is on. Translation of sent user messages
+retains its existing single-request behavior.
+
+**Composer translation has been removed:** there is no Magic Translate Input menu
+button, selection/draft replacement, separate input prompt, or automatic translation
+of impersonated text placed in the composer. Retired input-prompt settings are removed
+during initialization. This does not remove translation of messages already sent to chat,
+the `Inputs/Both` auto modes for those messages, or the general `/magic-translate-text`
+command (which returns text and does not modify the composer).
 
 **Prompt regex compatibility:** if an applicable AI-output prompt regex is active,
 live translation waits for the whole response, applies the existing regex filter,

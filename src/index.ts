@@ -6,6 +6,7 @@ import { AutoModeOptions } from 'sillytavern-utils-lib/types/translate';
 import { name1, st_echo } from 'sillytavern-utils-lib/config';
 import { languageCodes } from './types/types.js';
 import { renderPromptTemplate } from './prompt.js';
+import { createSplitContext } from './split-context.js';
 import {
   bindSplitSettings,
   DEFAULT_SPLIT_SETTINGS,
@@ -33,11 +34,9 @@ interface ExtensionSettings extends SplitSettings {
   autoMode: AutoModeOptions;
   promptPreset: string;
   promptPresets: Record<string, PromptPreset>;
-  inputPrompt: string;
-  inputFilterCodeBlock: boolean;
 }
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const FORMAT_VERSION = 'F_1.0';
 
 const DEFAULT_PROMPT = `# Task: Translate Text
@@ -66,17 +65,6 @@ You are an expert multilingual translator. Your task is to translate the user's 
 
 Important: Your response must follow this exact format with the translation enclosed in code blocks (\`\`\`).`;
 
-const DEFAULT_INPUT_PROMPT = `# Task: Translate User Input
-
-Translate the following user-written text into {{language}}. Preserve its meaning, tone, and markdown formatting. Do not answer or continue the text.
-
-## Text to Translate
-\`\`\`
-{{prompt}}
-\`\`\`
-
-Return only the translated text enclosed in a single markdown code block.`;
-
 const defaultSettings: ExtensionSettings = {
   version: VERSION,
   formatVersion: FORMAT_VERSION,
@@ -91,8 +79,6 @@ const defaultSettings: ExtensionSettings = {
       filterCodeBlock: true,
     },
   },
-  inputPrompt: DEFAULT_INPUT_PROMPT,
-  inputFilterCodeBlock: true,
   ...DEFAULT_SPLIT_SETTINGS,
 };
 
@@ -271,22 +257,6 @@ async function initUI(token: number) {
       });
     }
   });
-  listen(EventNames.IMPERSONATE_READY, async (text: string) => {
-    if (outgoingTypes.includes(settings.autoMode)) {
-      const translated = await generateMessage(-1, 'impersonate', text);
-      if (!translated) {
-        return;
-      }
-      const eventData = {
-        messageId: text,
-        type: 'impersonate',
-        auto: true,
-      };
-      context.eventSource.emit('magic_translation_done', eventData);
-      context.eventSource.emit('magic_translation_impersonate', eventData);
-    }
-  });
-
   // @ts-ignore
   listen(
     EventNames.CHARACTER_MESSAGE_RENDERED,
@@ -350,72 +320,7 @@ async function initUI(token: number) {
       setTranslationButtonState(id, false);
     });
 
-  const extensionsMenu = document.querySelector('#extensionsMenu');
-  const magicTranslateWandContainer = document.createElement('div');
-  magicTranslateWandContainer.id = 'magic_translate_wand_container';
-  magicTranslateWandContainer.className = 'extension_container';
-  extensionsMenu?.appendChild(magicTranslateWandContainer);
-  const buttonHtml = await context.renderExtensionTemplateAsync(`third-party/${extensionName}`, 'templates/buttons');
-  if (!resources.isCurrent(token)) return;
-  magicTranslateWandContainer.insertAdjacentHTML('beforeend', buttonHtml);
-  extensionsMenu?.querySelector('#magic_translate_input')?.addEventListener('click', async () => {
-    if (!isEnabled()) return;
-    const sendTextarea = document.querySelector('#send_textarea') as HTMLTextAreaElement;
-    if (sendTextarea) {
-      const selectionStart = sendTextarea.selectionStart;
-      const selectionEnd = sendTextarea.selectionEnd;
-      const selectedText = sendTextarea.value.substring(selectionStart, selectionEnd);
-      const originalValue = sendTextarea.value;
-      const originalChat = chatIdentity(SillyTavern.getContext());
-      const controller = new AbortController();
-      pendingTextRequests.add(controller);
 
-      let textToTranslate = sendTextarea.value;
-      let isSelection = false;
-
-      if (selectedText) {
-        textToTranslate = selectedText;
-        isSelection = true;
-      }
-
-      const settings = settingsManager.getSettings();
-      let translatedText: string | null;
-      try {
-        translatedText = await translateText(
-          textToTranslate,
-          undefined,
-          settings.internalLanguage,
-          undefined,
-          undefined,
-          {},
-          {
-            content: settings.inputPrompt,
-            filterCodeBlock: settings.inputFilterCodeBlock,
-          },
-          controller.signal,
-        );
-      } finally {
-        pendingTextRequests.delete(controller);
-      }
-
-      if (
-        translatedText &&
-        resources.isCurrent(token) &&
-        !controller.signal.aborted &&
-        chatIdentity(SillyTavern.getContext()) === originalChat &&
-        sendTextarea.value === originalValue
-      ) {
-        if (isSelection) {
-          const fullText = sendTextarea.value;
-          sendTextarea.value =
-            fullText.substring(0, selectionStart) + translatedText + fullText.substring(selectionEnd);
-        } else {
-          sendTextarea.value = translatedText;
-        }
-        sendTextarea.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-    }
-  });
 }
 
 async function initSettings(token: number) {
@@ -441,8 +346,6 @@ async function initSettings(token: number) {
   const settingsElement = $('.magic-translation-settings');
   const promptElement = settingsElement.find('.prompt');
   const filterCodeBlockElement = settingsElement.find('.filter_code_block');
-  const inputPromptElement = settingsElement.find('.input_prompt');
-  const inputFilterCodeBlockElement = settingsElement.find('.input_filter_code_block');
 
   // Use buildPresetSelect for preset management
   buildPresetSelect('.magic-translation-settings select.prompt_preset', {
@@ -549,27 +452,6 @@ async function initSettings(token: number) {
     settingsManager.saveSettings();
   });
 
-  inputPromptElement.val(settings.inputPrompt);
-  inputPromptElement.on('change', function () {
-    settings.inputPrompt = inputPromptElement.val() as string;
-    settingsManager.saveSettings();
-  });
-
-  settingsElement.find('.restore_input_default').on('click', async function () {
-    const confirm = await context.Popup.show.confirm('Restore default input prompt?', 'Restore Default');
-    if (!confirm || !resources.isCurrent(token)) return;
-
-    inputPromptElement.val(DEFAULT_INPUT_PROMPT);
-    settings.inputPrompt = DEFAULT_INPUT_PROMPT;
-    settingsManager.saveSettings();
-  });
-
-  inputFilterCodeBlockElement.prop('checked', settings.inputFilterCodeBlock);
-  inputFilterCodeBlockElement.on('change', function () {
-    settings.inputFilterCodeBlock = inputFilterCodeBlockElement.prop('checked');
-    settingsManager.saveSettings();
-  });
-
   const targetLanguageElement = settingsElement.find('.target_language');
   targetLanguageElement.val(settings.targetLanguage);
   targetLanguageElement.on('change', function () {
@@ -606,29 +488,36 @@ interface SplitPromptContext {
 function createSplitTranslator(messageId: number) {
   const settings = structuredClone(settingsManager.getSettings());
   const chat = SillyTavern.getContext().chat;
-  const filteredChat = structuredClone(chat.slice(0, messageId))
-    .map((message: any, index: number) => ({
-      ...message,
-      mes: getMessageTextForTranslation(message, messageId - index),
-    }))
-    .reverse();
+  // Snapshot only the two preceding, prompt-filtered messages in chronological order.
+  const start = Math.max(0, messageId - 2);
+  const history = structuredClone(chat.slice(start, messageId)).map((message: any, index: number) => ({
+    ...message,
+    mes: getMessageTextForTranslation(message, messageId - (start + index)),
+  }));
+  const nextContext = createSplitContext(history, settings.splitContextChars, settings.splitUseContext);
   const filteredMessage = { ...structuredClone(chat[messageId]), mes: '' };
-  const extraParams: Record<string, string> = {};
-  filteredChat.forEach((message: any, index: number) => {
-    extraParams[`chat_${index + 2}`] = message.mes;
-  });
-  return (text: string, previousSource: string, signal: AbortSignal) =>
-    translateText(
+  return (text: string, previousSource: string, signal: AbortSignal) => {
+    // Calls begin in source order even when requests finish in a different order.
+    const reference = nextContext(previousSource);
+    const filteredChat = reference.history;
+    const extraParams: Record<string, string> = {};
+    // Old custom history placeholders must also be empty when context is disabled.
+    for (const match of settings.promptPresets[settings.promptPreset]?.content.matchAll(/{{\s*(chat_\d+)\s*}}/g) ?? [])
+      extraParams[match[1]] = '';
+    [...filteredChat].reverse().forEach((message, index) => {
+      extraParams[`chat_${index + 2}`] = message.mes;
+    });
+    return translateText(
       text,
       messageId,
       settings.targetLanguage,
       settings.profile,
       settings.promptPreset,
       { ...extraParams, chat_1: text },
-      undefined,
       signal,
-      { text, previousSource, settings, filteredMessage, filteredChat },
+      { text, previousSource: reference.previousSource, settings, filteredMessage, filteredChat },
     );
+  };
 }
 
 async function translateText(
@@ -638,7 +527,6 @@ async function translateText(
   profileId?: string,
   preset?: string,
   extraParams: Record<string, string> = {},
-  promptOverride?: PromptPreset,
   signal?: AbortSignal,
   splitContext?: SplitPromptContext,
 ): Promise<string | null> {
@@ -661,7 +549,7 @@ async function translateText(
   }
 
   const selectedPresetName = preset ?? settings.promptPreset;
-  const selectedPreset = promptOverride ?? settings.promptPresets[selectedPresetName];
+  const selectedPreset = settings.promptPresets[selectedPresetName];
   if (!selectedPreset || !selectedPreset.content) {
     st_echo('error', `Prompt preset "${selectedPresetName}" not found.`);
     return null;
@@ -711,7 +599,9 @@ async function translateText(
     (content) => context.substituteParams(content),
     Boolean(splitContext),
   );
-  if (splitContext?.previousSource && !selectedPreset.content.includes('{{previous_source}}')) {
+  // The stock prompt already renders the bounded history for the first part.
+  const stockHistory = selectedPreset.content === DEFAULT_PROMPT && (splitContext?.filteredChat.length ?? 0) > 0;
+  if (splitContext?.previousSource && !stockHistory && !selectedPreset.content.includes('{{previous_source}}')) {
     renderedPrompt =
       '# Previous source — reference only, do not translate or answer\n' +
       JSON.stringify(splitContext.previousSource) +
@@ -750,18 +640,16 @@ async function translateText(
 }
 
 /**
- * @param messageId If type is 'impersonate', messageId is the message impersonate
- * @param type userInput: User sended message, incomingMessage: Message from LLM, impersonate: Message impersonate
+ * @param messageId ID of a message already present in chat.
+ * @param type userInput: sent user message; incomingMessage: displayed chat message.
  */
 async function generateMessage(
   messageId: number,
-  type: 'userInput' | 'incomingMessage' | 'impersonate',
-  impersonatedText?: string,
+  type: 'userInput' | 'incomingMessage',
 ): Promise<boolean> {
   if (!isEnabled()) return false;
   const token = resources.generation;
   const ownerChat = chatIdentity(SillyTavern.getContext());
-  const originalDraft = type === 'impersonate' ? $('#send_textarea').val() : undefined;
   const settings = settingsManager.getSettings();
   const profileId = settings.profile;
   if (!profileId) {
@@ -769,8 +657,6 @@ async function generateMessage(
 
     // Improve warning message
     if (type === 'userInput' && outgoingTypes.includes(settings.autoMode)) {
-      warningMessage += '. Or disable auto mode.';
-    } else if (type === 'impersonate' && outgoingTypes.includes(settings.autoMode)) {
       warningMessage += '. Or disable auto mode.';
     } else if (type === 'incomingMessage' && incomingTypes.includes(settings.autoMode)) {
       warningMessage += '. Or disable auto mode.';
@@ -780,15 +666,15 @@ async function generateMessage(
     return false;
   }
 
-  const message = type !== 'impersonate' ? context.chat[messageId] : undefined;
+  const message = context.chat[messageId];
   const originalSource = message?.mes;
   const originalSwipe = message?.swipe_id;
   const originalDisplay = message?.extra?.display_text;
-  if (!message && type !== 'impersonate') {
+  if (!message) {
     st_echo('error', `Could not find message with id ${messageId}`);
     return false;
   }
-  if (messageTranslationControllers.has(messageId) && message) {
+  if (messageTranslationControllers.has(messageId)) {
     st_echo('warning', 'Translation is already in progress');
     return false;
   }
@@ -800,39 +686,23 @@ async function generateMessage(
 
   const extraParams: Record<string, string> = {};
 
-  if (message) {
-    // When a message is selected, iterate backwards from the messageId
-    for (let i = 0; i <= messageId; i++) {
-      const currentMessage = context.chat[messageId - i];
-      if (currentMessage) {
-        extraParams[`chat_${i + 1}`] = getMessageTextForTranslation(currentMessage, i);
-      }
-    }
-  } else {
-    // Keep original behavior for impersonate mode (no specific message selected)
-    for (let i = 0; i < context.chat.length; i++) {
-      const chatMessage = context.chat[context.chat.length - 1 - i];
-      if (chatMessage) {
-        extraParams[`chat_${i + 1}`] = getMessageTextForTranslation(chatMessage, i);
-      }
-    }
+  for (let i = 0; i <= messageId; i++) {
+    const currentMessage = context.chat[messageId - i];
+    if (currentMessage) extraParams[`chat_${i + 1}`] = getMessageTextForTranslation(currentMessage, i);
   }
 
-  const controller = message ? new AbortController() : undefined;
-  if (controller) {
-    messageTranslationControllers.set(messageId, controller);
-    setTranslationButtonState(messageId, true);
-  }
+  const controller = new AbortController();
+  messageTranslationControllers.set(messageId, controller);
+  setTranslationButtonState(messageId, true);
   try {
     const displayText = await translateText(
-      message?.mes ?? impersonatedText ?? String(messageId),
-      type === 'impersonate' ? undefined : messageId,
+      message.mes,
+      messageId,
       languageCode,
       undefined, // Use default profile from settings
       undefined, // Use default preset from settings
       extraParams,
-      undefined,
-      controller?.signal,
+      controller.signal,
     );
 
     if (
@@ -849,23 +719,15 @@ async function generateMessage(
       return false;
     }
 
-    if (message) {
-      if (type === 'userInput') {
-        message.mes = displayText;
-      } else {
-        if (typeof message.extra !== 'object') {
-          message.extra = {};
-        }
-        message.extra.display_text = displayText;
-      }
-      syncTranslationToSwipe(message);
-      st_updateMessageBlock(messageId, message);
-      await context.saveChat();
+    if (type === 'userInput') {
+      message.mes = displayText;
     } else {
-      if ($('#send_textarea').val() !== originalDraft) return false;
-      $('#send_textarea').val(displayText);
-      document.querySelector('#send_textarea')?.dispatchEvent(new Event('input', { bubbles: true }));
+      if (typeof message.extra !== 'object' || message.extra === null) message.extra = {};
+      message.extra.display_text = displayText;
     }
+    syncTranslationToSwipe(message);
+    st_updateMessageBlock(messageId, message);
+    await context.saveChat();
     return true;
   } catch (error) {
     if (controller?.signal.aborted) {
@@ -1051,7 +913,7 @@ export function onDisable(): void {
   initialized = false;
   $(document).off('.magicTranslation');
   $(
-    '.magic-translation-settings, #magic_translate_wand_container, .mes_magic_translation_button, .magic_translation_preview',
+    '.magic-translation-settings, .mes_magic_translation_button, .magic_translation_preview',
   ).remove();
 }
 
@@ -1084,6 +946,13 @@ export async function onEnable(): Promise<void> {
     const result = await settingsManager.initializeSettings();
     if (!resources.isCurrent(token)) return;
     const settings = settingsManager.getSettings();
+    // Remove retired composer-only settings while retaining sent-message language/options.
+    const legacySettings = settings as any;
+    if ('inputPrompt' in legacySettings || 'inputFilterCodeBlock' in legacySettings) {
+      delete legacySettings.inputPrompt;
+      delete legacySettings.inputFilterCodeBlock;
+      settingsManager.saveSettings();
+    }
     // Handle migration from old format
     if (result.oldSettings && !result.oldSettings.promptPresets) {
       const oldTemplate = result.oldSettings.template;

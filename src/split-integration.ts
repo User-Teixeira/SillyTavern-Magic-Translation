@@ -13,6 +13,7 @@ export interface SplitSettings {
   splitChunkChars: number;
   splitConcurrency: number;
   splitContextChars: number;
+  splitUseContext: boolean;
   splitBoundary: SplitBoundary;
 }
 
@@ -21,6 +22,7 @@ export const DEFAULT_SPLIT_SETTINGS: SplitSettings = {
   splitChunkChars: 2000,
   splitConcurrency: 2,
   splitContextChars: 1000,
+  splitUseContext: true,
   splitBoundary: 'line',
 };
 
@@ -74,7 +76,7 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
       return normalizeSplitOptions({
         chunkChars: settings.splitChunkChars,
         concurrency: settings.splitConcurrency,
-        contextChars: settings.splitContextChars,
+        contextChars: settings.splitUseContext ? settings.splitContextChars : 0,
         boundary: settings.splitBoundary,
       });
     },
@@ -186,13 +188,25 @@ export function bindSplitSettings(settings: SplitSettings, save: () => void, can
     if ((settings as any)[key] === undefined) (settings as any)[key] = value;
   }
   const root = $('.magic-translation-settings');
-  const refresh = () => root.find('.split_translation_options :input').prop('disabled', !settings.splitTranslation);
+  const refresh = () => {
+    root.find('.split_translation_options :input').prop('disabled', !settings.splitTranslation);
+    root.find('.split_context_chars').prop('disabled', !settings.splitTranslation || !settings.splitUseContext);
+  };
   root
     .find('.split_translation')
     .prop('checked', settings.splitTranslation)
     .on('change', function () {
       cancel();
       settings.splitTranslation = $(this).prop('checked');
+      refresh();
+      save();
+    });
+  root
+    .find('.split_use_context')
+    .prop('checked', settings.splitUseContext)
+    .on('change', function () {
+      cancel();
+      settings.splitUseContext = $(this).prop('checked');
       refresh();
       save();
     });

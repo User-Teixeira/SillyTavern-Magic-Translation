@@ -32,10 +32,18 @@
                     </select>
                     <label>Concurrent translation requests</label>
                     <input class="text_pole split_concurrency" type="number" min="1" max="8" step="1" />
-                    <label>Previous source characters for context (0 = none)</label>
+                    <label class="checkbox_label">
+                        <input type="checkbox" class="split_use_context" />
+                        Use previous context
+                    </label>
+                    <label>Reference characters (combined total; 0 = none)</label>
                     <input class="text_pole split_context_chars" type="number" min="0" max="10000" step="100" />
                     <small>
-                        Default: off. Response translation only; input translation stays unchanged.
+                        Split translation is off by default. Previous context is on by default.
+                        The first part uses the end of the two preceding messages, combined in chronological order.
+                        Later parts use preceding source text from the current message.
+                        Uncheck Use previous context to omit both references.
+                        Response splitting only; sent user-message translation stays unchanged.
                         Live translation requires streaming and automatic response translation.
                         Applicable prompt regexes defer translation until the full response is filtered.
                         Repeated instructions and context can increase API usage.
@@ -46,8 +54,8 @@
                 <select class="text_pole auto_mode">
                     <option data-i18n="ext_translate_mode_none" value="none">None</option>
                     <option data-i18n="ext_translate_mode_responses" value="responses">Translate responses</option>
-                    <option data-i18n="ext_translate_mode_inputs" value="inputs">Translate inputs</option>
-                    <option data-i18n="ext_translate_mode_both" value="both">Translate both</option>
+                    <option value="inputs">Translate sent user messages</option>
+                    <option value="both">Translate responses and sent user messages</option>
                 </select>
 
                 <label>Target Language</label>
@@ -80,23 +88,6 @@
                     </label>
                 </div>
 
-                <div class="title_restorable">
-                    <label for="input_prompt">Input Translation Prompt</label>
-                    <button
-                        class="menu_button fa-solid fa-undo interactable restore_input_default"
-                        data-i18n="[title]Restore default"
-                        title="Restore default"
-                    ></button>
-                </div>
-
-                <textarea class="text_pole textarea_compact input_prompt" rows="4"></textarea>
-
-                <div class="flex-container">
-                    <label class="checkbox_label">
-                        <input type="checkbox" class="input_filter_code_block" />
-                        Filter Input Code Block: Get text between ``` marks (Recommended)
-                    </label>
-                </div>
             </div>
         </div>
     </div>

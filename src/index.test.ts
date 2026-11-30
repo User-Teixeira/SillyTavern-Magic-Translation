@@ -3,7 +3,7 @@ let mockSettings: any;
 let mockContext: any;
 let mockRegex: any[];
 let mockTextarea: any;
-let mockInputClick: () => Promise<void>;
+let mockInputClick: (() => Promise<void>) | undefined;
 let mockModule: typeof import('./index.js');
 const mockSend = jest.fn();
 const mockEcho = jest.fn();
@@ -52,6 +52,7 @@ const second = 'SECOND'.repeat(24) + '\n';
 beforeEach(async () => {
   jest.resetModules();
   mockHandlers.clear();
+  mockInputClick = undefined;
   mockSend.mockReset().mockResolvedValue({ content: '```\n번역\n```' });
   mockEcho.mockClear();
   mockUpdate.mockClear();
@@ -154,12 +155,13 @@ afterEach(async () => {
 });
 
 describe('extension integration', () => {
-  it('uses the IMPERSONATE_READY text payload as text, not a message index', async () => {
+  it('leaves generated composer text untouched and never translates IMPERSONATE_READY', async () => {
     mockSettings.autoMode = 'both';
+    mockTextarea.value = 'Generated persona reply';
     await mockContext.eventSource.emit('impersonate_ready', 'Generated persona reply');
-    expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(mockSend.mock.calls[0][1][0].content).toContain('Generated persona reply');
-    expect(mockSend.mock.calls[0][1][0].content).not.toContain(first);
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockTextarea.value).toBe('Generated persona reply');
+    expect(mockTextarea.dispatchEvent).not.toHaveBeenCalled();
   });
   it('cancels split jobs on a main-stream error without requiring a final render event', async () => {
     Object.assign(mockSettings, { splitTranslation: true, splitChunkChars: 100 });
@@ -264,20 +266,10 @@ describe('extension integration', () => {
     expect(mockContext.SlashCommandParser.commands['magic-translate']).toBe(replacement);
   });
 
-  it('does not overwrite an edited input draft with a late translation', async () => {
-    let resolve!: (value: any) => void;
-    mockSend.mockImplementation(
-      () =>
-        new Promise((done) => {
-          resolve = done;
-        }),
-    );
-    mockTextarea.value = 'original draft';
-    const pending = mockInputClick();
-    mockTextarea.value = 'new draft';
-    resolve({ content: 'late result' });
-    await pending;
-    expect(mockTextarea.value).toBe('new draft');
+  it('does not register a composer translation button or composer-only settings', () => {
+    expect(mockInputClick).toBeUndefined();
+    expect(mockSettings.inputPrompt).toBeUndefined();
+    expect(mockSettings.inputFilterCodeBlock).toBeUndefined();
   });
 
   it('does not save legacy translation into a switched chat', async () => {
@@ -360,8 +352,8 @@ describe('extension integration', () => {
     expect(mockContext.chat[0].extra.display_text).toBe('번역\n번역\n');
   });
 
-  it('keeps legacy automatic input translation as a single request when splitting is enabled', async () => {
-    Object.assign(mockSettings, { splitTranslation: true, autoMode: 'both', inputPrompt: 'INPUT {{prompt}}' });
+  it('keeps automatic sent-user-message translation as a single request when splitting is enabled', async () => {
+    Object.assign(mockSettings, { splitTranslation: true, autoMode: 'both' });
     mockContext.chat[0] = { mes: '안녕', name: 'User', is_user: true, extra: {} };
     mockSend.mockResolvedValue({ content: '```\nHello\n```' });
     await mockContext.eventSource.emit('user_message_rendered', 0);
@@ -371,13 +363,56 @@ describe('extension integration', () => {
     expect(mockContext.chat[0].mes).toBe('Hello');
   });
 
-  it('keeps the separate input prompt for the existing input translation button', async () => {
-    Object.assign(mockSettings, { splitTranslation: true, inputPrompt: 'INPUT {{prompt}}' });
-    mockTextarea.value = '안녕';
-    mockSend.mockResolvedValue({ content: '```\nHello\n```' });
-    await mockInputClick();
-    expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(mockSend.mock.calls[0][1][0].content).toBe('INPUT 안녕');
-    expect(mockTextarea.value).toBe('Hello');
+  it('uses bounded recent history for the first part, then only preceding current source', async () => {
+    Object.assign(mockSettings, { splitTranslation: true, splitChunkChars: 100, splitContextChars: 30 });
+    mockSettings.promptPresets.default.content =
+      'REF={{previous_source}}\nHISTORY={{#each chat}}{{this.mes}}{{/each}}\nTEXT={{prompt}}';
+    mockContext.chat.unshift(
+      { mes: 'UNRELATED_OLDER_HISTORY', name: 'Other' },
+      { mes: 'AI_HEAD_' + 'A'.repeat(100) + 'AI_TAIL', name: 'Character', is_user: false },
+      { mes: 'USER_END', name: 'User', is_user: true },
+    );
+    await mockContext.eventSource.emit('character_message_rendered', 3);
+    expect(mockSend).toHaveBeenCalledTimes(2);
+    const firstPrompt = mockSend.mock.calls[0][1][0].content;
+    const secondPrompt = mockSend.mock.calls[1][1][0].content;
+    expect(firstPrompt).toContain('[Assistant: Character]');
+    expect(firstPrompt).toContain('[User: User]');
+    expect(firstPrompt).toContain('AI_TAIL');
+    expect(firstPrompt).toContain('USER_END');
+    expect(firstPrompt).not.toContain('AI_HEAD');
+    expect(JSON.stringify(mockSend.mock.calls)).not.toContain('UNRELATED_OLDER_HISTORY');
+    expect(secondPrompt).toContain('REF=' + first.slice(-30));
+    expect(secondPrompt).not.toContain('USER_END');
+    expect(secondPrompt).not.toContain('AI_TAIL');
+    expect(mockContext.chat[3].mes).toBe(first + second);
+    expect(mockContext.chat[3].extra.display_text).toBe('번역\n번역\n');
+  });
+
+  it.each([false, true])('omits all context when disabled or zero-length (enabled=%s)', async (enabled) => {
+    Object.assign(mockSettings, {
+      splitTranslation: true, splitChunkChars: 100, splitUseContext: enabled,
+      splitContextChars: enabled ? 0 : 1000,
+    });
+    mockSettings.promptPresets.default.content =
+      '{{previous_source}}|{{#each chat}}{{this.mes}}{{/each}}|{{chat_2}}|{{prompt}}';
+    mockContext.chat.unshift({ mes: 'DO_NOT_SEND_HISTORY', name: 'User', is_user: true });
+    await mockContext.eventSource.emit('character_message_rendered', 1);
+    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect(mockSend.mock.calls[0][1][0].content).toBe('|||' + first);
+    expect(mockSend.mock.calls[1][1][0].content).toBe('|||' + second);
+  });
+
+  it('filters previous messages before using their tails as first-part context', async () => {
+    Object.assign(mockSettings, { splitTranslation: true, splitChunkChars: 100, splitContextChars: 1000 });
+    mockContext.chat.unshift(
+      { mes: '<secret>PRIVATE_HISTORY</secret>VISIBLE_AI', name: 'Character' },
+      { mes: '<secret>PRIVATE_USER</secret>VISIBLE_USER', name: 'User', is_user: true },
+    );
+    await mockContext.eventSource.emit('character_message_rendered', 2);
+    const sent = JSON.stringify(mockSend.mock.calls);
+    expect(sent).not.toContain('PRIVATE');
+    expect(sent).toContain('VISIBLE_AI');
+    expect(sent).toContain('VISIBLE_USER');
   });
 });
