@@ -12,7 +12,9 @@ describe('split reference context', () => {
     expect(result.history.map((message) => message.mes).join('\n\n')).toBe('A'.repeat(898) + '\n\n' + 'U'.repeat(100));
     expect(result.previousSource).toContain('[Assistant: NPC]');
     expect(result.previousSource).toContain('[User: Player]');
-    expect(result.previousSource.indexOf('[Assistant: NPC]')).toBeLessThan(result.previousSource.indexOf('[User: Player]'));
+    expect(result.previousSource.indexOf('[Assistant: NPC]')).toBeLessThan(
+      result.previousSource.indexOf('[User: Player]'),
+    );
     expect(result.previousSource).not.toContain('OLDER');
     expect(history[1].mes).toHaveLength(1200);
   });

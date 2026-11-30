@@ -121,7 +121,7 @@ describe('inline message-body preview', () => {
     preview.dispose();
   });
 
-  it('does not stabilize over a foreign display update or an edited source', async () => {
+  it('respects a later display replacement but does not compare edited source', async () => {
     const { message, body, preview, refresh } = setup();
     message.extra.display_text = 'Saved translation';
     preview.commit(0, 'Saved translation');
@@ -133,7 +133,7 @@ describe('inline message-body preview', () => {
     preview.commit(0, 'Saved translation');
     message.mes = 'Edited source';
     await flush();
-    expect(refresh).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
     preview.dispose();
   });
 });

@@ -4,48 +4,18 @@ import { normalizeSplitOptions, SplitBoundary } from './split-translation.js';
 import { ExtensionResources } from './resources.js';
 import { chatIdentity } from './message-state.js';
 import { InlinePreview } from './inline-preview.js';
-import { promptProtectedRanges } from './split-protection.js';
-// Resolved relative to dist/index.js by SillyTavern at runtime.
-// @ts-ignore
-import * as regexEngine from '../../../regex/engine.js';
-
-export interface SplitSettings {
-  splitTranslation: boolean;
-  splitChunkChars: number;
-  splitConcurrency: number;
-  splitContextChars: number;
-  splitUseContext: boolean;
-  splitBoundary: SplitBoundary;
-}
-
-export const DEFAULT_SPLIT_SETTINGS: SplitSettings = {
-  splitTranslation: false,
-  splitChunkChars: 2000,
-  splitConcurrency: 2,
-  splitContextChars: 1000,
-  splitUseContext: true,
-  splitBoundary: 'line',
-};
+import type { SplitSettings } from './settings.js';
 
 interface Integration {
   resources: ExtensionResources;
   settings: () => SplitSettings;
-  automatic: () => boolean;
+  automatic: (message: any) => boolean;
   translator: (id: number) => (source: string, previous: string, signal: AbortSignal) => Promise<string | null>;
   controllers: Map<number, AbortController>;
   button: (id: number, translating: boolean) => void;
   save: (id: number, text: string) => Promise<void>;
   done: (id: number, automatic: boolean) => void;
   error: (error: unknown) => void;
-}
-
-export function currentProtectedRanges() {
-  const current = SillyTavern.getContext() as any;
-  return promptProtectedRanges(
-    regexEngine.getRegexScripts?.({ allowedOnly: true }) ?? [],
-    regexEngine.regex_placement?.AI_OUTPUT,
-    current.extensionSettings.disabledExtensions?.includes('regex') ?? false,
-  );
 }
 
 export function installSplitTranslation(integration: Integration): SplitRuntime {
@@ -61,7 +31,7 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
   });
   integration.resources.add(() => inline.dispose());
   const runtime = new SplitRuntime({
-    enabled: () => integration.settings().splitTranslation === true,
+    enabled: () => integration.resources.active,
     automatic: integration.automatic,
     options: () => {
       const settings = integration.settings();
@@ -74,10 +44,7 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
     },
     chatId: () => chatIdentity(current()),
     message: (id) => current().chat[id],
-    // Jobs track raw source. Applying whole-message regexes here would discard
-    // and retranslate every already-completed part when generation finishes.
     source: (message) => message.mes,
-    protection: currentProtectedRanges,
     translator: integration.translator,
     started: (id, controller) => {
       integration.controllers.set(id, controller);
@@ -120,7 +87,7 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
     runtime.generationStarted(type, dryRun);
   });
   on('STREAM_TOKEN_RECEIVED', (text: string) => {
-    if (!integration.settings().splitTranslation || !integration.automatic()) return;
+    if (!integration.resources.active) return;
     // Read a fresh context: the exported context snapshot predates StreamingProcessor creation.
     const processor = current().streamingProcessor;
     if (
@@ -145,9 +112,7 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
           signal?.addEventListener('abort', abort, { once: true });
           detachAbort = () => signal?.removeEventListener('abort', abort);
         }
-        // Match ST's unconditional line-end whitespace cleanup without calling
-        // cleanUpMessage a second time (output regex macros may have side effects).
-        const source = ((processor.continueMessage ?? '') + text).replace(/[^\S\r\n]+$/gm, '');
+        const source = (processor.continueMessage ?? '') + text;
         runtime.stream(source, processor.messageId, processor.type);
       } catch (error) {
         // Extension/UI failures must not break the main model's streaming reader.
@@ -168,29 +133,12 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
     'MESSAGE_SWIPE_DELETED',
   ])
     on(event, () => runtime.cancelAll());
-  on('MESSAGE_EDITED', (id: number) => runtime.invalidate(id));
   return runtime;
 }
 
 export function bindSplitSettings(settings: SplitSettings, save: () => void, cancel: () => void): void {
-  // Flat defaults also cover older installations without resetting their saved prompts/profile.
-  for (const [key, value] of Object.entries(DEFAULT_SPLIT_SETTINGS)) {
-    if ((settings as any)[key] === undefined) (settings as any)[key] = value;
-  }
   const root = $('.magic-translation-settings');
-  const refresh = () => {
-    root.find('.split_translation_options :input').prop('disabled', !settings.splitTranslation);
-    root.find('.split_context_chars').prop('disabled', !settings.splitTranslation || !settings.splitUseContext);
-  };
-  root
-    .find('.split_translation')
-    .prop('checked', settings.splitTranslation)
-    .on('change', function () {
-      cancel();
-      settings.splitTranslation = $(this).prop('checked');
-      refresh();
-      save();
-    });
+  const refresh = () => root.find('.split_context_chars').prop('disabled', !settings.splitUseContext);
   root
     .find('.split_use_context')
     .prop('checked', settings.splitUseContext)

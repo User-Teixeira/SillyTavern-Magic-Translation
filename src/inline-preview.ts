@@ -16,7 +16,6 @@ interface Owner {
 
 interface Live extends Owner {
   text: string;
-  displaySnapshot: unknown;
   element?: HTMLElement;
   start: Comment;
   end: Comment;
@@ -73,15 +72,10 @@ export class InlinePreview {
       state = {
         ...owner,
         text,
-        displaySnapshot: owner.message.extra?.display_text,
         start: document.createComment('magic-translation:start'),
         end: document.createComment('magic-translation:end'),
       };
       this.live.set(id, state);
-    }
-    if (state.message.extra?.display_text !== state.displaySnapshot) {
-      this.clear(id);
-      return;
     }
     state.text = text;
     this.schedule(state);
@@ -92,7 +86,7 @@ export class InlinePreview {
     state.frame = requestAnimationFrame(() => {
       state.frame = undefined;
       if (this.live.get(state.id) !== state) return;
-      if (!this.owns(state) || state.message.extra?.display_text !== state.displaySnapshot) {
+      if (!this.owns(state)) {
         this.clear(state.id);
         return;
       }
@@ -126,24 +120,17 @@ export class InlinePreview {
   }
 
   /** Successful save: re-render once on the next paint using ST's official updater.
-   * This is identity/source guarded and does not leave an observer fighting future renders.
+   * This is identity guarded and does not leave an observer fighting future renders.
    */
   commit(id: number, text: string): void {
     this.clear(id, false);
     const owner = this.owner(id);
     if (!owner || this.disposed || !this.body(id)) return;
-    const source = owner.message.mes;
     this.cancelFinal(id);
     const frame = requestAnimationFrame(() => {
       if (this.finalFrames.get(id) !== frame) return;
       this.finalFrames.delete(id);
-      if (
-        this.owns(owner) &&
-        owner.message.mes === source &&
-        owner.message.extra?.display_text === text &&
-        this.body(id)
-      )
-        this.host.refresh(id);
+      if (this.owns(owner) && owner.message.extra?.display_text === text && this.body(id)) this.host.refresh(id);
     });
     this.finalFrames.set(id, frame);
   }

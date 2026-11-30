@@ -1,170 +1,78 @@
 # SillyTavern Magic Translation
 
-A [SillyTavern](https://docs.sillytavern.app/) extension that provides real-time translation of chat messages using your configured Language Model APIs.
+A small, profile-based message translator with live, ordered split translation.
+Install `https://github.com/User-Teixeira/SillyTavern-Magic-Translation` through
+SillyTavern's extension installer.
 
-![settings](images/settings.png)
+## Setup
 
-## Features
+Choose a Connection Profile with an API and preset, write one translation prompt,
+and select automatic responses, sent user messages, both, or manual-only mode.
+The globe button on a message translates it; clicking during a request stops that
+message's translation. Clicking an existing response translation shows its original.
+Composer/input-box translation and slash commands are not included.
 
-*   **Real-time Translation:** Translate chat messages using any configured LLM.
-*   **Configurable API:** Uses SillyTavern's built-in [Connection Profiles](https://docs.sillytavern.app/usage/core-concepts/connection-profiles/).
-*   **Customizable Prompts:** Create and manage multiple prompt presets to fine-tune translation results.
-*   **Automatic Translation:** Automatically translate incoming responses, sent user messages, or both.
-*   **Manual Translation:** On-demand translation via a button on each message or with slash commands.
-*   **Optional Split Translation:** Translate response parts in parallel, replacing translated parts inside the message body while the main model is streaming. Disabled by default.
-*   **Slash Commands:**
-    *   `/magic-translate [message_id]`: Translates a specific message. Defaults to the last message.
-    *   `/magic-translate-text <text>`: Translates any text you provide.
+There is one translation engine for manual, streaming, non-streaming, short and
+long messages. Short messages naturally use one part. The character target,
+line/paragraph/sentence boundary and concurrent request limit control splitting.
+For translation during generation, enable streaming on the main chat connection
+and automatic response translation.
 
-## Installation
+## One prompt, two slots
 
-Install via the SillyTavern extension installer:
+* `{{prompt}}`: the current source part.
+* `{{previous_source}}`: reference-only source context.
 
-```txt
-https://github.com/User-Teixeira/SillyTavern-Magic-Translation
-```
+Set the language directly in the prompt, for example `Translate CURRENT TEXT into
+Korean`. The same prompt is used for responses and sent user messages; a prompt
+can describe a bidirectional language rule if needed. There is no Target Language
+setting, language macro, prompt-preset manager, Handlebars, or native-macro evaluation.
+Other template expressions remain ordinary text and are not executed. Inserted
+source text is never interpreted again as a template.
 
-## How to Use
+If previous context is enabled, the first translated part references the tail of
+the two preceding messages combined in chronological order; later parts reference
+preceding source in the current response. The configured character limit applies
+to the combined reference text. Unchecking the context box, or setting its length
+to zero, omits both references. A custom prompt without a previous-source slot
+receives a reference-only prefix automatically when context is available.
 
-1.  **Configure a Connection Profile:**
-    *   Go to the **API Settings** tab (the plug icon on the top bar).
-    *   Set up a **Connection Profile** for the LLM you want to use for translation. This is the same as setting up a profile for a character to chat with.
+## Tag protection and fixed parts
 
-2.  **Configure Translation Settings:**
-    *   Go to the **Extensions** tab (the plug icon on the right sidebar) and find the **Magic Translation** settings panel.
-    *   **Connection Profile:** Select the profile you configured in the previous step.
-    *   **Target Language:** Choose the language you want messages translated into.
-    *   **Auto Mode:** Select if you want automatic translation for incoming messages (`Responses`), sent user messages (`Inputs`), or `Both`. Leave as `None` for manual-only translation.
+Only literal HTML/XML-style tag blocks, standalone/void tags and HTML comments are
+protected. For example, `<status>...</status>` and its contents are kept unchanged
+and do not enter translation requests or previous-source context. Nested tags,
+quoted attributes, self-closing tags and partial opening tags are supported.
+An open block waits locally while preceding ordinary text can be translated;
+an unfinished block at the end is kept as source. A response entirely wrapped in
+a tag block is therefore preserved as source. Code fences, inline code and `{{...}}`
+expressions have no additional protection outside a tag block.
 
-3.  **Translate Messages:**
-    *   **Manual:** Click the **globe icon** on any chat message to translate it.
-    *   **Automatic:** If Auto Mode is enabled, messages will be translated automatically based on your settings.
-    *   **Slash Command:** Use `/magic-translate` or `/magic-translate-text` in the chat input.
+The extension does not import, inspect, apply or infer SillyTavern regex rules, and
+does not call Deslopper. Other extensions and ST's normal display pipeline still
+operate independently.
 
-## Settings Explained
+Submitted parts stay fixed. A live job finishes from its last received stream
+snapshot, not from a later edited/cleaned saved message. Source changes do not
+trigger comparison, automatic retranslation or cancellation. There is no automatic
+retry after an API failure; use the message button to retry explicitly. AI source
+messages are retained in `mes`, while translations are saved in `extra.display_text`
+and the active swipe. Automatic/sent-user translation retains its message-writing
+behavior. Changing chats, deleting messages, switching swipes, disabling the extension
+or pressing Stop still cancels owned work so results cannot land in another message.
 
-*   **Connection Profile:** The LLM profile used for translation.
-*   **Prompt Presets:** Manage different prompts for translation. You can create, rename, and delete presets. The `default` preset cannot be deleted.
-*   **Prompt:** The instruction template sent to the LLM. Key placeholders:
-    *   `{{prompt}}`: The text to be translated.
-    *   `{{language}}`: The target language name (e.g., "Spanish").
-    *   `{{chat}}`: An array of previous chat messages for context.
-*   **Filter Code Block:** If your prompt instructs the LLM to wrap the translation in a code block, this option will automatically extract the text from it.
-*   **Target Language:** The language to translate messages into.
-*   **Auto Mode:**
-    *   `None`: Manual translation only.
-    *   `Responses`: Automatically translate messages from the character.
-    *   `Inputs`: Automatically translate sent user messages when they are rendered.
-    *   `Both`: Translate responses and sent user messages.
+## Updating from 0.1.x
 
-## Split translation (optional)
+The selected old prompt preset becomes the single prompt. Legacy `{{language}}`
+slots are replaced once with the old selected language name; `{{message.mes}}` and
+`{{chat_1}}` become `{{prompt}}`. The stock preset's generated history loop is removed
+because the engine now provides previous-source context. Old language selectors,
+preset collections, composer settings and the split-mode toggle are discarded.
+Custom advanced expressions are not evaluated; simplify those directly in the prompt.
 
-Enable **Split translation (including live streaming)** in the extension settings.
-The default is **off**, which retains the existing whole-message translation path,
-sent user-message translation, prompt regex filtering, connection profile preset parameters and stop button.
-Saved profiles and prompts are not reset.
+## Development
 
-* **Target characters per part:** 2,000 by default (100–20,000). This is a target,
-  not a hard limit: the extension waits for a completed boundary and keeps fenced
-  code and HTML/XML elements together.
-* **Split boundary:** line (default), paragraph or sentence. Text without a suitable
-  boundary is held until a boundary arrives or generation ends.
-* **Concurrent translation requests:** 2 by default (1–8).
-* **Use previous context:** on by default, with a separate checkbox to disable all split
-  references without losing the saved character limit. This affects split translation only.
-* **Reference characters:** 1,000 by default (0–10,000); zero also disables references.
-  For the first translated part, take the two messages immediately before the current
-  message, filter them with the existing prompt regexes, concatenate their source text
-  chronologically, and retain the final N characters. A short user message therefore
-  leaves room for the preceding AI answer. Message separators count toward the text
-  budget; speaker labels are small additional overhead. Only available messages are used.
-  For later parts, use the preceding N source characters of the current message.
-  This does not wait for any earlier translation result or add API requests.
-  Custom prompts can place the reference with `{{previous_source}}`; otherwise it is
-  prepended as reference-only text. The stock prompt already renders the bounded history
-  for the first part, so that reference is not automatically inserted twice.
-  In split mode, `{{chat}}` and historical `{{chat_N}}` placeholders expose only the
-  bounded first-part history; they are empty for subsequent parts or when context is off.
-  `{{prompt}}`, `{{message.mes}}`, and `{{chat_1}}` always contain only the current part.
-
-For live translation, enable streaming on the **main chat connection** and select
-automatic response translation (`Responses` or `Both`). Completed parts replace
-their corresponding source spans inside the message body, even when a later part finishes first. Parts still being translated and
-newly arriving text remain in the source language. The mixed display uses the
-host formatting pipeline; no separate preview panel is added. After all parts
-finish, the normal formatted translation is saved in `extra.display_text`; the original
-`mes` is preserved for the model. Manual and non-streaming response translations
-also use the split queue when this option is on. Translation of sent user messages
-retains its existing single-request behavior.
-
-**Composer translation has been removed:** there is no Magic Translate Input menu
-button, selection/draft replacement, separate input prompt, or automatic translation
-of impersonated text placed in the composer. Retired input-prompt settings are removed
-during initialization. This does not remove translation of messages already sent to chat,
-the `Inputs/Both` auto modes for those messages, or the general `/magic-translate-text`
-command (which returns text and does not modify the composer).
-
-**Streaming regex and structure handling (0.1.3):** a prompt regex no longer
-pauses all translation. Ordinary text is dispatched at the configured boundary;
-a structural boundary can also flush a shorter ordinary prefix so that an open
-protected block does not hold back the text before it.
-
-* Fenced/inline code, HTML comments, individual HTML/XML tags (including quoted
-  attributes), and nested `{{...}}` macros are preserved verbatim without an API
-  request. An HTML wrapper does not hold back the narrative inside it.
-* Active AI-output prompt exclusion regexes with an empty replacement can also
-  define a protected range when they have literal start/end markers around one
-  lazy wildcard: for example `/<status>[\s\S]*?<\/status>/g` or
-  `/\[status\][\s\S]*?\[\/status\]/gi`. A dot wildcard requires `s`.
-  Case-insensitive markers and markers arriving across stream snapshots are supported.
-* A recognized open range is buffered from its start until its end arrives;
-  completed protected spans are kept in their original display positions. An
-  unfinished protected tail at EOF is preserved without sending it for translation.
-  Protected spans are also omitted from previous-source reference context.
-* Prompt regexes run on each completed **translatable segment**, before that
-  segment is sent to the API. Fully excluded segments are preserved without an
-  API call. The original message and protected spans remain intact for display.
-* Jobs track raw source spans. Finishing generation therefore does not compare
-  a whole-message regex result against already-translated raw parts or translate
-  those parts again. A genuine source-prefix rewrite cancels the affected job
-  and starts from the new snapshot immediately, rather than waiting until EOF.
-* This is segment-based behavior, not a promise of equivalence to running an
-  arbitrary regex over a whole response. Lookarounds, anchors, captures, greedy
-  patterns, macro-generated patterns, and other cross-segment dependencies are
-  not automatically converted into protected ranges. Configure such rules around
-  explicit start/end exclusions where needed. Older hosts without regex inspection
-  still translate live with built-in structure protection; custom exclusions cannot
-  be inferred on those hosts. Source placeholders (`prompt`, `message.mes`, `chat_1`)
-  contain only the filtered current segment. Whole-message translation with split
-  mode off retains its existing filtering behavior.
-
-The translation stop button cancels all active and queued parts for that message.
-Chat changes, swipe changes, message deletion and starting another main generation
-cancel old split jobs; late responses cannot overwrite a different message/chat.
-If a part fails, the original message is kept and no incomplete translation is
-saved. A failed live job may be retried once when the final response arrives;
-otherwise use the translate button to retry. If the main stream rewrites a part that
-was already submitted, the live job is cancelled and translation restarts immediately
-from the newest source snapshot. Such restarts, repeated prompts/context and model
-reasoning can add API usage. Parallelism itself does not multiply the source text.
-
-During the live display, only the active message body is observed to reapply the
-preview after host streaming redraws. Cancellation or disabling removes that
-observer, cancels pending animation frames and restores the stored message.
-No partial translation is saved to chat history.
-
-Development checks: `npm ci`, `npm test -- --runInBand`, `npx tsc --noEmit`,
-and `npm run build`. Tests use a mocked SillyTavern host and make no paid API calls.
-The extension manifest loads `dist/index.js` and `dist/style.css`, so rebuild these
-files after changing TypeScript or SCSS.
-
-## Troubleshooting
-
-SillyTavern-specific compatibility checks, fixes and unverified environments are
-documented in [the compatibility review](docs/compatibility-review.md).
-
-*   **Extension not showing:** Make sure it's installed and enabled in the Extensions tab, then reload SillyTavern.
-*   **Translation errors:**
-    *   Verify your selected **Connection Profile** is working correctly.
-    *   Check the prompt for any issues. Try restoring the default prompt.
-    *   Some LLMs may refuse to translate if the content violates their safety policies.
+`npm ci`, `npm test -- --runInBand`, `npx tsc --noEmit`, and `npm run build`.
+There are no runtime npm dependencies. The manifest loads the compiled files in
+`dist/`, so changes must include rebuilt assets. Tests use a local/mock provider
+and do not call a paid model. See [verification](docs/compatibility-review.md).

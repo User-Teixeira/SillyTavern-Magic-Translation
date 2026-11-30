@@ -13,14 +13,14 @@
                         title="Go to connection profile tab"
                     ></button>
                 </div>
-                <select class="text_pole profile" title="Select a Connection Profile">
-                    <option value="">Select a Connection Profile</option>
+                <select class="text_pole profile" title="Select a Connection Profile"></select>
+                <label>Auto Mode</label>
+                <select class="text_pole auto_mode">
+                    <option value="none">None</option>
+                    <option value="responses">Translate responses</option>
+                    <option value="inputs">Translate sent user messages</option>
+                    <option value="both">Translate responses and sent user messages</option>
                 </select>
-
-                <label class="checkbox_label">
-                    <input type="checkbox" class="split_translation" />
-                    Split translation (including live streaming)
-                </label>
                 <div class="split_translation_options">
                     <label>Target characters per part</label>
                     <input class="text_pole split_chunk_chars" type="number" min="100" max="20000" step="100" />
@@ -32,64 +32,33 @@
                     </select>
                     <label>Concurrent translation requests</label>
                     <input class="text_pole split_concurrency" type="number" min="1" max="8" step="1" />
-                    <label class="checkbox_label">
-                        <input type="checkbox" class="split_use_context" />
-                        Use previous context
-                    </label>
+                    <label class="checkbox_label"
+                        ><input type="checkbox" class="split_use_context" />Use previous context</label
+                    >
                     <label>Reference characters (combined total; 0 = none)</label>
                     <input class="text_pole split_context_chars" type="number" min="0" max="10000" step="100" />
-                    <small>
-                        Split translation is off by default. Previous context is on by default.
-                        The first part uses the end of the two preceding messages, combined in chronological order.
-                        Later parts use preceding source text from the current message.
-                        Uncheck Use previous context to omit both references.
-                        Response splitting only; sent user-message translation stays unchanged.
-                        Live translation requires streaming and automatic response translation.
-                        Prompt regexes run per segment without waiting for the whole response.
-                        Protected structures stay unchanged; unfinished protected tails wait locally.
-                        Regexes spanning multiple segments can differ from whole-message filtering.
-                        Repeated instructions and context can increase API usage.
-                    </small>
+                    <small
+                        >One translation engine for all messages. Tag blocks stay unchanged. Finished parts stay fixed;
+                        later edits do not trigger a retry or cancellation.</small
+                    >
                 </div>
-
-                <label>Auto Mode</label>
-                <select class="text_pole auto_mode">
-                    <option data-i18n="ext_translate_mode_none" value="none">None</option>
-                    <option data-i18n="ext_translate_mode_responses" value="responses">Translate responses</option>
-                    <option value="inputs">Translate sent user messages</option>
-                    <option value="both">Translate responses and sent user messages</option>
-                </select>
-
-                <label>Target Language</label>
-                <select class="text_pole target_language" title="Select a Target Language">
-                    {{#each languageCodes}}
-                    <option value="{{@key}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>
-                    {{/each}}
-                </select>
-
                 <div class="title_restorable">
-                    <label>Translation Preset</label>
-                </div>
-                <select class="text_pole prompt_preset" title="Select a Prompt"></select>
-
-                <div class="title_restorable">
-                    <label for="prompt">Translation Prompt</label>
+                    <label>Translation Prompt</label>
                     <button
                         class="menu_button fa-solid fa-undo interactable restore_default"
-                        data-i18n="[title]Restore default"
                         title="Restore default"
                     ></button>
                 </div>
-
-                <textarea class="text_pole textarea_compact prompt" rows="4"></textarea>
-
-                <div class="flex-container">
-                    <label class="checkbox_label">
-                        <input type="checkbox" class="filter_code_block" />
-                        Filter Code Block: Get text between ``` marks (Recommended)
-                    </label>
-                </div>
-
+                <textarea class="text_pole textarea_compact prompt" rows="6"></textarea>
+                <small
+                    >Set the translation language directly in this prompt. Supported slots:
+                    &#123;&#123;prompt&#125;&#125; and &#123;&#123;previous_source&#125;&#125;. Other expressions are
+                    not evaluated.</small
+                >
+                <label class="checkbox_label"
+                    ><input type="checkbox" class="filter_code_block" />Extract translation from a markdown code
+                    block</label
+                >
             </div>
         </div>
     </div>
