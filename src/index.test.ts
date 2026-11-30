@@ -108,7 +108,7 @@ it('does not load or apply regex scripts and sends complete tag blocks for trans
   });
   mockSend.mockImplementation(async (_profile, messages) => ({
     content: messages[0].content.startsWith('CURRENT=<status>')
-      ? '```\n<status>번역된 상태</status>\n```'
+      ? '```\n<status>번역된 상태</status>번역\n```'
       : '```\n번역\n```',
   }));
   await emit('generation_started', 'normal', {}, false);
@@ -120,13 +120,13 @@ it('does not load or apply regex scripts and sends complete tag blocks for trans
   await stream(source);
   await emit('character_message_rendered', 0);
   expect(mockContext.chat[0].extra.display_text).toBe('번역\n<status>번역된 상태</status>번역\n');
-  expect(mockSend).toHaveBeenCalledTimes(3);
+  expect(mockSend).toHaveBeenCalledTimes(2);
   const prompts = mockSend.mock.calls.map((call) => call[1][0].content);
-  expect(prompts[1].split('\nREFERENCE=')[0]).toBe('CURRENT=<status>raw</status>');
+  expect(prompts[1].split('\nREFERENCE=')[0]).toBe('CURRENT=<status>raw</status>' + second);
   expect(prompts.every((prompt) => !prompt.split('\nREFERENCE=')[1].includes('<status>'))).toBe(true);
   expect(JSON.stringify(prompts)).not.toContain('CHANGED');
 });
-it('excludes tag contents from history before truncation and from references after a tag-only part', async () => {
+it('excludes tag contents from history before truncation and from references after a mixed tag/prose part', async () => {
   Object.assign(mockContext.extensionSettings.magicTranslation, {
     prompt: 'CURRENT={{prompt}}\nREFERENCE={{previous_source}}',
     splitContextChars: 24,
@@ -136,15 +136,15 @@ it('excludes tag contents from history before truncation and from references aft
     { mes: 'Recent<status>' + 'HIDDEN_HISTORY'.repeat(30) + '</status>', name: 'User', is_user: true },
   );
   const tagged = '<status>' + 'HIDDEN_CURRENT'.repeat(30) + '</status>';
-  mockContext.chat[2].mes = tagged + second;
+  mockContext.chat[2].mes = tagged + second + 'TAIL';
   await emit('character_message_rendered', 2);
   const prompts = mockSend.mock.calls.map((call) => call[1][0].content);
   expect(prompts).toHaveLength(2);
-  expect(prompts[0].split('\nREFERENCE=')[0]).toBe('CURRENT=' + tagged);
+  expect(prompts[0].split('\nREFERENCE=')[0]).toBe('CURRENT=' + tagged + second);
   expect(prompts[0].split('\nREFERENCE=')[1]).toContain('Older');
   expect(prompts[0].split('\nREFERENCE=')[1]).toContain('Recent');
   expect(prompts.every((prompt) => !prompt.split('\nREFERENCE=')[1].includes('HIDDEN'))).toBe(true);
-  expect(prompts[1]).toBe('CURRENT=' + second + '\nREFERENCE=');
+  expect(prompts[1]).toBe('CURRENT=TAIL\nREFERENCE=' + second.slice(-24));
 });
 it('does not restart or cancel when stored source is edited before completion', async () => {
   await emit('generation_started', 'normal', {}, false);

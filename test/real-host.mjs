@@ -52,7 +52,7 @@ const upstream = createServer(async (req, res) => {
           : input.includes('Beta source')
             ? 'Second translation'
             : input.includes('MOCK_STATUS_TRANSLATE')
-              ? '<secret>Translated status</secret>'
+              ? '<secret>Translated status</secret>Final translation'
               : 'Final translation';
     setTimeout(
       () => {
@@ -317,7 +317,7 @@ try {
   assert.equal(saved.inlineActive, false);
   assert.ok(saved.display.includes('<secret>Translated status</secret>'));
   const liveRequests = requests.filter((request) => !request.stream);
-  assert.equal(liveRequests.length, 4, 'Early results should not be translated again at EOF');
+  assert.equal(liveRequests.length, 3, 'Tags should share a request with surrounding prose');
   assert.equal(
     liveRequests.filter((request) => JSON.stringify(request.messages).includes('<secret>MOCK_STATUS_TRANSLATE</secret>'))
       .length,
