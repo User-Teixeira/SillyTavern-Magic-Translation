@@ -7,5 +7,10 @@
     "css": "dist/style.css",
     "author": "bmen25124",
     "version": "0.1.1",
-    "homePage": "https://github.com/bmen25124/SillyTavern-Magic-Translation"
+    "homePage": "https://github.com/bmen25124/SillyTavern-Magic-Translation",
+    "hooks": {
+        "enable": "onEnable",
+        "disable": "onDisable",
+        "delete": "onDelete"
+    }
 }

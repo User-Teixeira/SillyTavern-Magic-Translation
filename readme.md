@@ -11,6 +11,7 @@ A [SillyTavern](https://docs.sillytavern.app/) extension that provides real-time
 *   **Customizable Prompts:** Create and manage multiple prompt presets to fine-tune translation results.
 *   **Automatic Translation:** Automatically translate incoming responses, outgoing messages, or both.
 *   **Manual Translation:** On-demand translation via a button on each message or with slash commands.
+*   **Optional Split Translation:** Translate response parts in parallel, with live previews while the main model is streaming. Disabled by default.
 *   **Slash Commands:**
     *   `/magic-translate [message_id]`: Translates a specific message. Defaults to the last message.
     *   `/magic-translate-text <text>`: Translates any text you provide.
@@ -56,7 +57,59 @@ https://github.com/bmen25124/SillyTavern-Magic-Translation
     *   `Inputs`: Automatically translate your messages before sending.
     *   `Both`: Translate both incoming and outgoing messages.
 
+## Split translation (optional)
+
+Enable **Split translation (including live streaming)** in the extension settings.
+The default is **off**, which retains the existing whole-message translation path,
+input prompt, prompt regex filtering, connection profile preset parameters and stop button.
+Saved profiles and prompts are not reset.
+
+* **Target characters per part:** 2,000 by default (100–20,000). This is a target,
+  not a hard limit: the extension waits for a completed boundary and keeps fenced
+  code and HTML/XML elements together.
+* **Split boundary:** line (default), paragraph or sentence. Text without a suitable
+  boundary is held until a boundary arrives or generation ends.
+* **Concurrent translation requests:** 2 by default (1–8).
+* **Previous source characters for context:** 1,000 by default (0–10,000). Set to
+  zero to omit this additional context. Custom prompts can place it with
+  `{{previous_source}}`; otherwise it is prepended as reference-only text.
+
+For live translation, enable streaming on the **main chat connection** and select
+automatic response translation (`Responses` or `Both`). Completed parts appear in
+a separate text preview below the original response. After all parts finish, the
+normal formatted translation is saved in `extra.display_text`; the original
+`mes` is preserved for the model. Manual and non-streaming response translations
+also use the split queue when this option is on. Input translation retains its
+existing single-request behavior, including the input button's separate prompt.
+
+**Prompt regex compatibility:** if an applicable AI-output prompt regex is active,
+live translation waits for the whole response, applies the existing regex filter,
+then translates the filtered response in parallel parts. Arbitrary regexes may
+match earlier text only after a closing tag or the end of the response arrives;
+this fallback prevents incomplete excluded content from being sent to the
+translation API. Older hosts without regex-inspection support also use this
+fallback. Source placeholders (`prompt`, `message.mes`, `chat_1`) contain only
+the current part; earlier history is filtered before it is used as context.
+
+The translation stop button cancels all active and queued parts for that message.
+Chat changes, swipe changes, message deletion and starting another main generation
+cancel old split jobs; late responses cannot overwrite a different message/chat.
+If a part fails, the original message is kept and no incomplete translation is
+saved. A failed live job may be retried once when the final response arrives;
+otherwise use the translate button to retry. If the main stream rewrites a part that
+was already submitted, the live job is cancelled and translation restarts from
+the authoritative final text. Such restarts, repeated prompts/context and model
+reasoning can add API usage. Parallelism itself does not multiply the source text.
+
+Development checks: `npm ci`, `npm test -- --runInBand`, `npx tsc --noEmit`,
+and `npm run build`. Tests use a mocked SillyTavern host and make no paid API calls.
+The extension manifest loads `dist/index.js` and `dist/style.css`, so rebuild these
+files after changing TypeScript or SCSS.
+
 ## Troubleshooting
+
+SillyTavern-specific compatibility checks, fixes and unverified environments are
+documented in [the compatibility review](docs/compatibility-review.md).
 
 *   **Extension not showing:** Make sure it's installed and enabled in the Extensions tab, then reload SillyTavern.
 *   **Translation errors:**

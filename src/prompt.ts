@@ -18,6 +18,7 @@ const HANDLEBARS_CONTROL_PREFIXES = ['#', '/', '!', '>', '{', '&'];
 function protectExternalMacros(
   content: string,
   params: Record<string, any>,
+  allowNestedParams = false,
 ): { content: string; restore: (content: string) => string } {
   const protectedMacros: string[] = [];
   const protectedContent = content.replace(/{{\s*([^{}\n]+?)\s*}}/g, (match, expression: string) => {
@@ -30,6 +31,7 @@ function protectExternalMacros(
       firstToken.startsWith('@') ||
       firstToken.startsWith('this.') ||
       firstToken in params ||
+      (allowNestedParams && firstToken.split('.')[0] in params) ||
       Handlebars.helpers[firstToken]
     ) {
       return match;
@@ -54,8 +56,9 @@ export function renderPromptTemplate(
   content: string,
   params: Record<string, any>,
   substituteParams: (content: string) => string,
+  allowNestedParams = false,
 ): string {
-  const protectedTemplate = protectExternalMacros(content, params);
+  const protectedTemplate = protectExternalMacros(content, params, allowNestedParams);
   const template = Handlebars.compile(protectedTemplate.content, { noEscape: true });
   return substituteParams(protectedTemplate.restore(template(params)));
 }

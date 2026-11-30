@@ -17,6 +17,31 @@
                     <option value="">Select a Connection Profile</option>
                 </select>
 
+                <label class="checkbox_label">
+                    <input type="checkbox" class="split_translation" />
+                    Split translation (including live streaming)
+                </label>
+                <div class="split_translation_options">
+                    <label>Target characters per part</label>
+                    <input class="text_pole split_chunk_chars" type="number" min="100" max="20000" step="100" />
+                    <label>Split boundary</label>
+                    <select class="text_pole split_boundary">
+                        <option value="sentence">Sentence</option>
+                        <option value="line">Line</option>
+                        <option value="paragraph">Paragraph</option>
+                    </select>
+                    <label>Concurrent translation requests</label>
+                    <input class="text_pole split_concurrency" type="number" min="1" max="8" step="1" />
+                    <label>Previous source characters for context (0 = none)</label>
+                    <input class="text_pole split_context_chars" type="number" min="0" max="10000" step="100" />
+                    <small>
+                        Default: off. Response translation only; input translation stays unchanged.
+                        Live translation requires streaming and automatic response translation.
+                        Applicable prompt regexes defer translation until the full response is filtered.
+                        Repeated instructions and context can increase API usage.
+                    </small>
+                </div>
+
                 <label>Auto Mode</label>
                 <select class="text_pole auto_mode">
                     <option data-i18n="ext_translate_mode_none" value="none">None</option>

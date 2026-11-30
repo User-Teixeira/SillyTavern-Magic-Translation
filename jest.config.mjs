@@ -4,6 +4,7 @@ export default {
   testEnvironment: 'node',
   extensionsToTreatAsEsm: ['.ts'],
   moduleNameMapper: {
+    '^\\.\\./\\.\\./\\.\\./regex/engine\\.js$': '<rootDir>/test/mocks/regex.cjs',
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
   transform: {

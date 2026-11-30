@@ -1,6 +1,19 @@
 import { renderPromptTemplate } from './prompt.js';
 
 describe('renderPromptTemplate', () => {
+  it('allows chunk-safe nested parameters only when explicitly requested', () => {
+    expect(
+      renderPromptTemplate(
+        '{{message.mes}} {{external.macro}}',
+        { message: { mes: 'current part' } },
+        (text) => text,
+        true,
+      ),
+    ).toBe('current part {{external.macro}}');
+    expect(renderPromptTemplate('{{message.mes}}', { message: { mes: 'current part' } }, (text) => text)).toBe(
+      '{{message.mes}}',
+    );
+  });
   it('renders prompt text containing handlebars syntax as data', () => {
     const rendered = renderPromptTemplate(
       'Translate to {{language}}:\n{{prompt}}',
