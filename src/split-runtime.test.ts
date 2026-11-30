@@ -119,7 +119,7 @@ describe('split runtime', () => {
     const { state, host, translate, runtime } = setup();
     const tagged = '<secret>status source\ntranslate me</secret>';
     translate.mockImplementation(async (source) =>
-      source === tagged ? '<secret>번역된 상태</secret>' : source.toUpperCase(),
+      source === tagged + 'Second!\n' ? '<secret>번역된 상태</secret>SECOND!\n' : source.toUpperCase(),
     );
     runtime.generationStarted('normal');
     runtime.stream('First!\n<secret>status source', 0, 'normal');
@@ -128,11 +128,11 @@ describe('split runtime', () => {
     runtime.stream(state.message.mes, 0, 'normal');
     runtime.rendered(0);
     await tick();
-    expect(translate.mock.calls[1][0]).toBe(tagged);
+    expect(translate.mock.calls[1][0]).toBe(tagged + 'Second!\n');
     expect(translate.mock.calls.every((call) => !call[1].includes('<secret>'))).toBe(true);
     expect(translate.mock.calls.every((call) => !call[1].includes('status source'))).toBe(true);
     expect(host.save).toHaveBeenCalledWith(0, 'FIRST!\n<secret>번역된 상태</secret>SECOND!\n');
-    expect(translate).toHaveBeenCalledTimes(3);
+    expect(translate).toHaveBeenCalledTimes(2);
   });
 
   it.each(['chat', 'message', 'swipe'] as const)('ignores late completion after a %s change', async (kind) => {

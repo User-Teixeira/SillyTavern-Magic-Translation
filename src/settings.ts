@@ -14,7 +14,7 @@ export interface TranslationSettings extends SplitSettings {
   filterCodeBlock: boolean;
   autoMode: 'none' | 'responses' | 'inputs' | 'both';
 }
-export const VERSION = '0.2.3';
+export const VERSION = '0.2.4';
 export const DEFAULT_SPLIT_SETTINGS: SplitSettings = {
   splitChunkChars: 2000,
   splitConcurrency: 2,

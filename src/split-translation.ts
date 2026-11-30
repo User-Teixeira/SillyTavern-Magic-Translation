@@ -27,9 +27,20 @@ export function normalizeSplitOptions(options: Partial<SplitOptions>): SplitOpti
   };
 }
 
-/** Only ordinary text reaches this splitter; tag blocks are handled separately. */
+/** Split the whole source at natural boundaries, skipping over intact tag blocks. */
 export function findSplitBoundary(text: string, options: SplitOptions): number {
+  let span = firstProtectedSpan(text);
   for (let i = options.chunkChars; i < text.length; i++) {
+    while (span?.end !== undefined && span.end <= i) {
+      const offset = span.end;
+      const next = firstProtectedSpan(text.slice(offset));
+      span = next && { start: offset + next.start, end: next.end === undefined ? undefined : offset + next.end };
+    }
+    if (span && i >= span.start) {
+      if (span.end === undefined) return 0;
+      i = span.end - 1;
+      continue;
+    }
     const boundary =
       options.boundary === 'paragraph'
         ? /^\r?\n[ \t]*\r?\n[\s]*/.exec(text.slice(i))
@@ -96,14 +107,7 @@ export class SplitTranslation {
     this.source = text;
     let remaining = text.slice(this.consumed);
     for (;;) {
-      const span = firstProtectedSpan(remaining);
-      const plainEnd = span?.start ?? remaining.length;
-      const plain = remaining.slice(0, plainEnd);
-      const tagged = span?.start === 0;
-      const dispatchPrefix = span;
-      const end = tagged
-        ? (span.end ?? (final ? remaining.length : 0))
-        : findSplitBoundary(plain, this.options) || (dispatchPrefix || final ? plainEnd : 0);
+      const end = findSplitBoundary(remaining, this.options) || (final ? remaining.length : 0);
       if (!end) break;
       const source = remaining.slice(0, end);
       this.chunks.push({
