@@ -38,6 +38,7 @@ beforeEach(async () => {
       'MESSAGE_DELETED',
       'MESSAGE_SWIPED',
       'MESSAGE_EDITED',
+      'MESSAGE_UPDATED',
     ].map((name) => [name, name.toLowerCase()]),
   );
   mockContext = {
@@ -124,6 +125,63 @@ it('does not restart or cancel when stored source is edited before completion', 
   expect(signals.every((signal) => !signal.aborted)).toBe(true);
   expect(mockContext.chat[0].extra.display_text).toBe('번역\n번역\n');
   expect(mockContext.chat[0].mes).toBe('Edited by another extension');
+});
+it('keeps a completed translation visible after an edit without translating or saving again', async () => {
+  await emit('character_message_rendered', 0);
+  const message = mockContext.chat[0];
+  const translation = message.extra.display_text;
+  mockSend.mockClear();
+  mockContext.saveChat.mockClear();
+  message.mes = 'Edited source';
+  await emit('message_edited', 0);
+  // Match ST's edit completion: render source, then emit MESSAGE_UPDATED.
+  const body = document.querySelector('.mes_text')!;
+  body.textContent = message.mes;
+  await emit('message_updated', 0);
+  expect(body.textContent).toBe(translation);
+  expect(message.mes).toBe('Edited source');
+  expect(message.extra.display_text).toBe(translation);
+  expect(mockSend).not.toHaveBeenCalled();
+  expect(mockContext.saveChat).not.toHaveBeenCalled();
+
+  $('#chat .mes').append('<div class="mes_magic_translation_button"></div>');
+  $('.mes_magic_translation_button').trigger('click');
+  await tick();
+  expect(body.textContent).toBe('Edited source');
+  expect(message.extra.display_text).toBeUndefined();
+  await emit('message_updated', 0);
+  expect(body.textContent).toBe('Edited source');
+});
+it('keeps a translation loaded from chat history visible even with automatic translation off', async () => {
+  mockContext.extensionSettings.magicTranslation.autoMode = 'none';
+  mockContext.chat[0].extra = { display_text: 'Saved translation', magic_translation: true };
+  mockContext.chat[0].mes = 'Edited source';
+  await emit('message_updated', 0);
+  expect(document.querySelector('.mes_text')!.textContent).toBe('Saved translation');
+  expect(mockSend).not.toHaveBeenCalled();
+});
+it('leaves an open editor intact and restores the translation when editing finishes', async () => {
+  mockContext.chat[0].extra = { display_text: 'Saved translation', magic_translation: true };
+  const body = document.querySelector('.mes_text')!;
+  body.innerHTML = '<textarea class="edit_textarea">Draft edit</textarea>';
+  await emit('message_updated', 0);
+  expect(body.querySelector('textarea')!.value).toBe('Draft edit');
+  body.textContent = 'Edited source';
+  await emit('message_updated', 0);
+  expect(body.textContent).toBe('Saved translation');
+});
+it('does not restore foreign display text or sent-user translations on updates', async () => {
+  const message = mockContext.chat[0];
+  const body = document.querySelector('.mes_text')!;
+  body.textContent = 'Host render';
+  message.extra = { display_text: 'Foreign translation' };
+  await emit('message_updated', 0);
+  expect(body.textContent).toBe('Host render');
+  message.is_user = true;
+  message.extra.magic_translation = true;
+  await emit('message_updated', 0);
+  expect(body.textContent).toBe('Host render');
+  expect(mockSend).not.toHaveBeenCalled();
 });
 it('keeps sent-user-message translation and leaves input-box generation alone', async () => {
   mockContext.extensionSettings.magicTranslation.autoMode = 'both';

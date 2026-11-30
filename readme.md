@@ -10,6 +10,9 @@ Choose a Connection Profile with an API and preset, write one translation prompt
 and select automatic responses, sent user messages, both, or manual-only mode.
 The globe button on a message translates it; clicking during a request stops that
 message's translation. Clicking an existing response translation shows its original.
+Editing a translated response saves the edited source while keeping its existing
+translation visible. Use the globe button to show the edited source; edit completion
+does not request a new translation.
 Composer/input-box translation and slash commands are not included.
 
 There is one translation engine for manual, streaming, non-streaming, short and
