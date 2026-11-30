@@ -1,4 +1,4 @@
-import { context, extensionName, st_updateMessageBlock } from './config.js';
+import { extensionName, st_updateMessageBlock } from './config.js';
 import { sendGenerateRequest } from './generate.js';
 import { ExtensionResources } from './resources.js';
 import { syncTranslationToSwipe } from './message-state.js';

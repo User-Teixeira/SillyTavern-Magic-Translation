@@ -1,9 +1,4 @@
-import {
-  DEFAULT_SPLIT_OPTIONS,
-  findSplitBoundary,
-  normalizeSplitOptions,
-  SplitTranslation,
-} from './split-translation.js';
+import { DEFAULT_SPLIT_OPTIONS, normalizeSplitOptions, SplitTranslation } from './split-translation.js';
 
 const options = { ...DEFAULT_SPLIT_OPTIONS, chunkChars: 5, contextChars: 4 };
 const tick = async () => {
