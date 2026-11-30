@@ -38,20 +38,24 @@ describe('SillyTavern resource ownership', () => {
     log.mockRestore();
   });
 
-  it('retains source and other swipes while saving the current swipe translation', () => {
-    const message = {
-      mes: 'source',
-      swipe_id: 1,
-      extra: { display_text: 'translation', other: 7 },
-      swipe_info: [{ extra: { display_text: 'other translation' } }, { send_date: 'date', extra: {} }],
-    };
-    syncTranslationToSwipe(message);
-    expect(message.mes).toBe('source');
-    expect(message.swipe_info[0].extra.display_text).toBe('other translation');
-    expect(message.swipe_info[1].extra).toEqual(message.extra);
-    expect(message.swipe_info[1].extra).not.toBe(message.extra);
-    expect(message.swipe_info[1].send_date).toBe('date');
-  });
+  it.each([false, true])(
+    'retains source and other swipes while saving the current swipe translation (is_user=%s)',
+    (is_user) => {
+      const message = {
+        mes: 'source',
+        is_user,
+        swipe_id: 1,
+        extra: { display_text: 'translation', other: 7 },
+        swipe_info: [{ extra: { display_text: 'other translation' } }, { send_date: 'date', extra: {} }],
+      };
+      syncTranslationToSwipe(message);
+      expect(message.mes).toBe('source');
+      expect(message.swipe_info[0].extra.display_text).toBe('other translation');
+      expect(message.swipe_info[1].extra).toEqual(message.extra);
+      expect(message.swipe_info[1].extra).not.toBe(message.extra);
+      expect(message.swipe_info[1].send_date).toBe('date');
+    },
+  );
 
   it('distinguishes characters and groups even when chat filenames match', () => {
     expect(chatIdentity({ characterId: 1, chatId: 'same' })).not.toBe(chatIdentity({ characterId: 2, chatId: 'same' }));

@@ -9,8 +9,8 @@ SillyTavern's extension installer.
 Choose a Connection Profile with an API and preset, write one translation prompt,
 and select automatic responses, sent user messages, both, or manual-only mode.
 The globe button on a message translates it; clicking during a request stops that
-message's translation. Clicking an existing response translation shows its original.
-Editing a translated response saves the edited source while keeping its existing
+message's translation. Clicking an existing translation shows its original.
+Editing a translated message saves the edited source while keeping its existing
 translation visible. Use the globe button to show the edited source; edit completion
 does not request a new translation.
 Composer/input-box translation and slash commands are not included.
@@ -71,11 +71,13 @@ operate independently.
 Submitted parts stay fixed. A live job finishes from its last received stream
 snapshot, not from a later edited/cleaned saved message. Source changes do not
 trigger comparison, automatic retranslation or cancellation. There is no automatic
-retry after an API failure; use the message button to retry explicitly. AI source
-messages are retained in `mes`, while translations are saved in `extra.display_text`
-and the active swipe. Automatic/sent-user translation retains its message-writing
-behavior. Changing chats, deleting messages, switching swipes, disabling the extension
-or pressing Stop still cancels owned work so results cannot land in another message.
+retry after an API failure; use the message button to retry explicitly. Both AI
+and user source messages are retained in `mes`, while translations are saved in
+`extra.display_text` and the active swipe. Both manual and automatic user-message
+translation change only the display; model requests and saved source retain the
+original user text. Changing chats, deleting messages, switching swipes, disabling
+the extension or pressing Stop still cancels owned work so results cannot land in
+another message.
 
 ## Updating from 0.1.x
 

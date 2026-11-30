@@ -344,6 +344,44 @@ try {
   await page.waitForFunction(() => SillyTavern.getContext().chat.at(-1).extra.display_text === 'Final translation');
   assert.equal(requests.length - beforeManual, 1);
   check('short manual translation uses the same engine with one request');
+  const userTranslation = await page.evaluate(async () => {
+    const ctx = SillyTavern.getContext();
+    ctx.extensionSettings.magicTranslation.autoMode = 'inputs';
+    document.querySelector('#send_textarea').value = 'USER_SOURCE_KEEP_ORIGINAL';
+    await ctx.generate('normal');
+    const id = ctx.chat.findIndex((message) => message.is_user && message.mes === 'USER_SOURCE_KEEP_ORIGINAL');
+    const message = ctx.chat[id];
+    window.__userTranslationId = id;
+    return {
+      source: message?.mes,
+      display: message?.extra?.display_text,
+      visible: document.querySelector(`#chat .mes[mesid="${id}"] .mes_text`)?.textContent,
+    };
+  });
+  assert.equal(userTranslation.source, 'USER_SOURCE_KEEP_ORIGINAL');
+  assert.equal(userTranslation.display, 'Final translation');
+  assert.equal(userTranslation.visible, 'Final translation');
+  const mainRequest = requests.filter((request) => request.stream).at(-1);
+  assert.ok(mainRequest.messages.filter((message) => message.role === 'user').at(-1).content.includes('USER_SOURCE_KEEP_ORIGINAL'));
+  check('automatic user translation preserves its source and sends the original to the main model', userTranslation);
+  await page.evaluate(() => {
+    document.querySelector(`#chat .mes[mesid="${window.__userTranslationId}"] .mes_magic_translation_button`).click();
+  });
+  await page.waitForFunction(() => {
+    const message = SillyTavern.getContext().chat[window.__userTranslationId];
+    return message.extra.display_text === undefined &&
+      document.querySelector(`#chat .mes[mesid="${window.__userTranslationId}"] .mes_text`).textContent === 'USER_SOURCE_KEEP_ORIGINAL';
+  });
+  await page.evaluate(() => {
+    const ctx = SillyTavern.getContext();
+    ctx.extensionSettings.magicTranslation.autoMode = 'none';
+    document.querySelector(`#chat .mes[mesid="${window.__userTranslationId}"] .mes_magic_translation_button`).click();
+  });
+  await page.waitForFunction(() => {
+    const message = SillyTavern.getContext().chat[window.__userTranslationId];
+    return message.mes === 'USER_SOURCE_KEEP_ORIGINAL' && message.extra.display_text === 'Final translation';
+  });
+  check('user globe button restores the original and manual retranslation leaves it intact');
   await page.evaluate(async () => {
     await SillyTavern.getContext().saveChat();
     SillyTavern.getContext().saveSettingsDebounced();
@@ -401,6 +439,8 @@ try {
     const settings = ctx.extensionSettings.magicTranslation;
     settings.autoMode = 'none';
     await ctx.selectCharacterById(0);
+    const user = ctx.chat.find((message) => message.is_user && message.mes === 'USER_SOURCE_KEEP_ORIGINAL');
+    window.__restoredUserTranslation = { source: user?.mes, display: user?.extra?.display_text };
     Object.assign(settings, {
       autoMode: 'responses',
       splitChunkChars: 100,
@@ -425,6 +465,10 @@ try {
         window.__mobileError = e.message;
       });
   });
+  const restoredUser = await mobile.evaluate(() => window.__restoredUserTranslation);
+  assert.equal(restoredUser.source, 'USER_SOURCE_KEEP_ORIGINAL');
+  assert.equal(restoredUser.display, 'Final translation');
+  check('reloading the saved chat retains the user original and separate translation', restoredUser);
   await mobile.waitForFunction(
     () => [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.textContent.includes('First translation'),
     null,

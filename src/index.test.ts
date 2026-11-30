@@ -158,40 +158,49 @@ it('does not restart or cancel when stored source is edited before completion', 
   expect(mockContext.chat[0].extra.display_text).toBe('번역\n번역\n');
   expect(mockContext.chat[0].mes).toBe('Edited by another extension');
 });
-it('keeps a completed translation visible after an edit without translating or saving again', async () => {
-  await emit('character_message_rendered', 0);
-  const message = mockContext.chat[0];
-  const translation = message.extra.display_text;
-  mockSend.mockClear();
-  mockContext.saveChat.mockClear();
-  message.mes = 'Edited source';
-  await emit('message_edited', 0);
-  // Match ST's edit completion: render source, then emit MESSAGE_UPDATED.
-  const body = document.querySelector('.mes_text')!;
-  body.textContent = message.mes;
-  await emit('message_updated', 0);
-  expect(body.textContent).toBe(translation);
-  expect(message.mes).toBe('Edited source');
-  expect(message.extra.display_text).toBe(translation);
-  expect(mockSend).not.toHaveBeenCalled();
-  expect(mockContext.saveChat).not.toHaveBeenCalled();
+it.each([false, true])(
+  'keeps an edited message translation visible without translating or saving again (is_user=%s)',
+  async (is_user) => {
+    mockContext.chat[0].is_user = is_user;
+    mockContext.extensionSettings.magicTranslation.autoMode = 'both';
+    await emit('character_message_rendered', 0);
+    const message = mockContext.chat[0];
+    const translation = message.extra.display_text;
+    mockSend.mockClear();
+    mockContext.saveChat.mockClear();
+    message.mes = 'Edited source';
+    await emit('message_edited', 0);
+    // Match ST's edit completion: render source, then emit MESSAGE_UPDATED.
+    const body = document.querySelector('.mes_text')!;
+    body.textContent = message.mes;
+    await emit('message_updated', 0);
+    expect(body.textContent).toBe(translation);
+    expect(message.mes).toBe('Edited source');
+    expect(message.extra.display_text).toBe(translation);
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockContext.saveChat).not.toHaveBeenCalled();
 
-  $('#chat .mes').append('<div class="mes_magic_translation_button"></div>');
-  $('.mes_magic_translation_button').trigger('click');
-  await tick();
-  expect(body.textContent).toBe('Edited source');
-  expect(message.extra.display_text).toBeUndefined();
-  await emit('message_updated', 0);
-  expect(body.textContent).toBe('Edited source');
-});
-it('keeps a translation loaded from chat history visible even with automatic translation off', async () => {
-  mockContext.extensionSettings.magicTranslation.autoMode = 'none';
-  mockContext.chat[0].extra = { display_text: 'Saved translation', magic_translation: true };
-  mockContext.chat[0].mes = 'Edited source';
-  await emit('message_updated', 0);
-  expect(document.querySelector('.mes_text')!.textContent).toBe('Saved translation');
-  expect(mockSend).not.toHaveBeenCalled();
-});
+    $('#chat .mes').append('<div class="mes_magic_translation_button"></div>');
+    $('.mes_magic_translation_button').trigger('click');
+    await tick();
+    expect(body.textContent).toBe('Edited source');
+    expect(message.extra.display_text).toBeUndefined();
+    await emit('message_updated', 0);
+    expect(body.textContent).toBe('Edited source');
+  },
+);
+it.each([false, true])(
+  'keeps a saved translation visible after reload with automatic translation off (is_user=%s)',
+  async (is_user) => {
+    mockContext.chat[0].is_user = is_user;
+    mockContext.extensionSettings.magicTranslation.autoMode = 'none';
+    mockContext.chat[0].extra = { display_text: 'Saved translation', magic_translation: true };
+    mockContext.chat[0].mes = 'Edited source';
+    await emit('message_updated', 0);
+    expect(document.querySelector('.mes_text')!.textContent).toBe('Saved translation');
+    expect(mockSend).not.toHaveBeenCalled();
+  },
+);
 it('leaves an open editor intact and restores the translation when editing finishes', async () => {
   mockContext.chat[0].extra = { display_text: 'Saved translation', magic_translation: true };
   const body = document.querySelector('.mes_text')!;
@@ -202,28 +211,50 @@ it('leaves an open editor intact and restores the translation when editing finis
   await emit('message_updated', 0);
   expect(body.textContent).toBe('Saved translation');
 });
-it('does not restore foreign display text or sent-user translations on updates', async () => {
+it.each([false, true])('does not restore foreign display text on updates (is_user=%s)', async (is_user) => {
   const message = mockContext.chat[0];
+  message.is_user = is_user;
   const body = document.querySelector('.mes_text')!;
   body.textContent = 'Host render';
   message.extra = { display_text: 'Foreign translation' };
   await emit('message_updated', 0);
   expect(body.textContent).toBe('Host render');
-  message.is_user = true;
-  message.extra.magic_translation = true;
-  await emit('message_updated', 0);
-  expect(body.textContent).toBe('Host render');
   expect(mockSend).not.toHaveBeenCalled();
 });
-it('keeps sent-user-message translation and leaves input-box generation alone', async () => {
-  mockContext.extensionSettings.magicTranslation.autoMode = 'both';
-  mockContext.chat[0] = { mes: '안녕', name: 'User', is_user: true, extra: {} };
+it.each(['inputs', 'both'])(
+  'preserves sent-user source while displaying automatic translation in %s mode',
+  async (mode) => {
+    mockContext.extensionSettings.magicTranslation.autoMode = mode;
+    mockContext.chat[0] = { mes: '안녕', name: 'User', is_user: true, extra: {} };
+    mockSend.mockResolvedValue({ content: '```\nHello\n```' });
+    await emit('impersonate_ready', 'draft');
+    expect(mockSend).not.toHaveBeenCalled();
+    await emit('user_message_rendered', 0);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockContext.chat[0].mes).toBe('안녕');
+    expect(mockContext.chat[0].extra.display_text).toBe('Hello');
+    expect(document.querySelector('.mes_text')!.textContent).toBe('Hello');
+    const saved = JSON.parse(JSON.stringify(mockContext.chat[0]));
+    expect(saved.mes).toBe('안녕');
+    expect(saved.extra.display_text).toBe('Hello');
+  },
+);
+it('manually translates a user message and toggles back to its original without another API request', async () => {
+  mockContext.extensionSettings.magicTranslation.autoMode = 'none';
+  mockContext.chat[0] = { mes: '안녕', name: 'User', is_user: true, extra: { other: 'keep' } };
   mockSend.mockResolvedValue({ content: '```\nHello\n```' });
-  await emit('impersonate_ready', 'draft');
-  expect(mockSend).not.toHaveBeenCalled();
-  await emit('user_message_rendered', 0);
+  $('#chat .mes').append('<div class="mes_magic_translation_button"></div>');
+  $('.mes_magic_translation_button').trigger('click');
+  await tick();
+  expect(mockContext.chat[0].mes).toBe('안녕');
+  expect(mockContext.chat[0].extra).toEqual({ other: 'keep', display_text: 'Hello', magic_translation: true });
+  expect(document.querySelector('.mes_text')!.textContent).toBe('Hello');
+  $('.mes_magic_translation_button').trigger('click');
+  await tick();
   expect(mockSend).toHaveBeenCalledTimes(1);
-  expect(mockContext.chat[0].mes).toBe('Hello');
+  expect(mockContext.chat[0].mes).toBe('안녕');
+  expect(mockContext.chat[0].extra).toEqual({ other: 'keep' });
+  expect(document.querySelector('.mes_text')!.textContent).toBe('안녕');
 });
 it('aborts only owned requests on disable and leaves other event listeners', async () => {
   mockSend.mockImplementation(() => new Promise(() => {}));

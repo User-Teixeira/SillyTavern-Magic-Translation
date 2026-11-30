@@ -1,4 +1,22 @@
-# 0.2.2 verification
+# 0.2.3 verification
+
+User translations now use the same display-only storage as AI translations.
+Manual and automatic translation retain `mes`, save the result in
+`extra.display_text` and the active swipe, and let the globe button reveal the
+original. Editing a translated user message keeps the existing translation
+visible, matching the AI-message behavior. Previously overwritten source cannot
+be reconstructed by this change alone; an existing chat backup is needed.
+
+Validation: 85 tests across 11 suites, TypeScript checking, production build,
+real-host script syntax checking and whitespace checks passed. All 11 real-host
+checks passed on SillyTavern 1.19.1 with stream fade-in disabled and a local mock
+provider. The added checks confirmed automatic user translation displays its
+result while retaining the original, the main model receives that original,
+the globe button reveals it, manual retranslation preserves it, and reopening
+the saved chat retains both source and separate display text. No browser errors
+were recorded. Actual Android/Termux devices and paid providers were not tested.
+
+## 0.2.2 verification (historical)
 
 Pending translation parts show a small, right-aligned `ˋ°•*⁀➷ 📨 1/…` indicator
 at their rendered end. The total becomes known when the source is sealed, and

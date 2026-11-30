@@ -57,18 +57,15 @@ async function saveTranslation(id: number, text: string): Promise<void> {
   const ctx = current();
   const message = ctx.chat[id];
   if (!message) return;
-  if (message.is_user) message.mes = text;
-  else {
-    if (!message.extra || typeof message.extra !== 'object') message.extra = {};
-    Object.defineProperty(message.extra, 'display_text', {
-      value: text,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-    message.extra.magic_translation = true;
-    ownDisplays.set(message, { swipe: message.swipe_id, text });
-  }
+  if (!message.extra || typeof message.extra !== 'object') message.extra = {};
+  Object.defineProperty(message.extra, 'display_text', {
+    value: text,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  message.extra.magic_translation = true;
+  ownDisplays.set(message, { swipe: message.swipe_id, text });
   syncTranslationToSwipe(message);
   st_updateMessageBlock(id, message);
   await ctx.saveChat();
@@ -201,7 +198,7 @@ async function initialize(token: number): Promise<void> {
   if (events.MESSAGE_UPDATED)
     resources.listen(ctx.eventSource, events.MESSAGE_UPDATED, (id: number) => {
       const message = current().chat[id];
-      if (!message || message.is_user || !hasOwnTranslation(message)) return;
+      if (!message || !hasOwnTranslation(message)) return;
       // ST renders the edited source before this event. Keep the saved translation visible,
       // but leave an open editor (including auto-save) under ST's control.
       if (
