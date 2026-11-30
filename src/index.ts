@@ -45,7 +45,7 @@ function makeTranslator(id: number) {
   }));
   const nextContext = createSplitContext(previous, options.splitContextChars, options.splitUseContext);
   return async (source: string, prior: string, signal: AbortSignal) => {
-    const prompt = renderPromptTemplate(options.prompt, source, nextContext(referenceText(prior)).previousSource);
+    const prompt = renderPromptTemplate(options.prompt, source, nextContext(prior).previousSource);
     const response = await sendGenerateRequest(options.profile, prompt, signal);
     if (signal.aborted || response === null) return null;
     if (!options.filterCodeBlock) return response;

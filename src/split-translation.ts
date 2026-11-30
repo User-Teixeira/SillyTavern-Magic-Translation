@@ -1,4 +1,4 @@
-import { firstProtectedSpan } from './tag-protection.js';
+import { firstProtectedSpan, referenceText } from './tag-protection.js';
 
 export type SplitBoundary = 'sentence' | 'line' | 'paragraph';
 
@@ -47,7 +47,6 @@ interface Chunk {
   source: string;
   previousSource: string;
   translation?: string;
-  preserved?: boolean;
 }
 
 export interface SplitCallbacks {
@@ -97,22 +96,20 @@ export class SplitTranslation {
       const span = firstProtectedSpan(remaining);
       const plainEnd = span?.start ?? remaining.length;
       const plain = remaining.slice(0, plainEnd);
-      const preserved = span?.start === 0;
+      const tagged = span?.start === 0;
       const dispatchPrefix = span;
-      const end = preserved
+      const end = tagged
         ? (span.end ?? (final ? remaining.length : 0))
         : findSplitBoundary(plain, this.options) || (dispatchPrefix || final ? plainEnd : 0);
       if (!end) break;
       const source = remaining.slice(0, end);
       this.chunks.push({
         source,
-        preserved,
-        // Preserved structures are never sent as source or as previous-source context.
-        ...(preserved ? { translation: source } : {}),
         previousSource: this.options.contextChars === 0 ? '' : this.referenceSource.slice(-this.options.contextChars),
       });
-      if (!preserved && this.options.contextChars > 0)
-        this.referenceSource = (this.referenceSource + source).slice(-this.options.contextChars);
+      // Send tagged source for translation, but remove whole blocks before budgeting references.
+      if (this.options.contextChars > 0)
+        this.referenceSource = (this.referenceSource + referenceText(source)).slice(-this.options.contextChars);
       this.consumed += end;
       remaining = text.slice(this.consumed);
     }
@@ -136,7 +133,6 @@ export class SplitTranslation {
     if (this.settled) return;
     while (this.active < this.options.concurrency && this.next < this.chunks.length) {
       const chunk = this.chunks[this.next++];
-      if (chunk.preserved) continue;
       this.active += 1;
       void this.run(chunk);
     }

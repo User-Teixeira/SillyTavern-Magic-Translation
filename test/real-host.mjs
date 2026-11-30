@@ -36,7 +36,7 @@ const upstream = createServer(async (req, res) => {
     const emit = (content) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`);
     emit(alpha);
     setTimeout(() => emit(beta), 80);
-    setTimeout(() => emit('<secret>MOCK_STATUS_KEEP_RAW'), 110);
+    setTimeout(() => emit('<secret>MOCK_STATUS_TRANSLATE'), 110);
     setTimeout(() => emit('</secret>'), 1500);
     setTimeout(() => {
       emit('End.');
@@ -51,7 +51,9 @@ const upstream = createServer(async (req, res) => {
           ? 'First translation'
           : input.includes('Beta source')
             ? 'Second translation'
-            : 'Final translation';
+            : input.includes('MOCK_STATUS_TRANSLATE')
+              ? '<secret>Translated status</secret>'
+              : 'Final translation';
     setTimeout(
       () => {
         res.setHeader('Content-Type', 'application/json');
@@ -273,7 +275,7 @@ try {
   assert.equal(live.active, true);
   assert.ok(live.text.indexOf('First translation') < live.text.indexOf('Second translation'));
   assert.ok(live.streamResult.includes('<secret>') && !live.streamResult.includes('</secret>'));
-  check('real main stream overlaps translation while a protected tag block is still unclosed', live);
+  check('real main stream overlaps translation while a tag block is still unclosed', live);
   await page.screenshot({ path: artifacts + '/desktop-live.png' });
   await page.waitForFunction(() => window.__generationDone || window.__generationError, null, { timeout: 30000 });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -301,10 +303,14 @@ try {
   assert.equal(saved.swipeDisplay, saved.display);
   assert.equal(saved.panels, 0);
   assert.equal(saved.inlineActive, false);
-  assert.ok(saved.display.includes('<secret>MOCK_STATUS_KEEP_RAW</secret>'));
+  assert.ok(saved.display.includes('<secret>Translated status</secret>'));
   const liveRequests = requests.filter((request) => !request.stream);
-  assert.equal(liveRequests.length, 3, 'Early results should not be translated again at EOF');
-  assert.ok(liveRequests.every((request) => !JSON.stringify(request.messages).includes('MOCK_STATUS_KEEP_RAW')));
+  assert.equal(liveRequests.length, 4, 'Early results should not be translated again at EOF');
+  assert.equal(
+    liveRequests.filter((request) => JSON.stringify(request.messages).includes('<secret>MOCK_STATUS_TRANSLATE</secret>'))
+      .length,
+    1,
+  );
   assert.ok(
     saved.visibleText.includes('First translation') &&
       saved.visibleText.includes('Second translation') &&

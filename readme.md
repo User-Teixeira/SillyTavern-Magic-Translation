@@ -40,16 +40,22 @@ to the combined reference text. Unchecking the context box, or setting its lengt
 to zero, omits both references. A custom prompt without a previous-source slot
 receives a reference-only prefix automatically when context is available.
 
-## Tag protection and fixed parts
+## Tagged source, references and fixed parts
 
-Only literal HTML/XML-style tag blocks, standalone/void tags and HTML comments are
-protected. For example, `<status>...</status>` and its contents are kept unchanged
-and do not enter translation requests or previous-source context. Nested tags,
-quoted attributes, self-closing tags and partial opening tags are supported.
-An open block waits locally while preceding ordinary text can be translated;
-an unfinished block at the end is kept as source. A response entirely wrapped in
-a tag block is therefore preserved as source. Code fences, inline code and `{{...}}`
-expressions have no additional protection outside a tag block.
+Literal HTML/XML-style tag blocks, standalone/void tags and HTML comments are
+included in current-source translation requests, but excluded from previous-source
+references. For example, `<status>Feeling happy</status>` is sent intact for
+translation, while the entire block is omitted from references for later parts
+and future messages. Blocks are removed before applying the reference character
+limit, so a long block cannot leak its tail into context.
+
+Nested tags, quoted attributes, self-closing tags and partial opening tags are
+supported. An open block waits locally while preceding ordinary text can be
+translated; an unfinished block is sent when the source ends. A response entirely
+wrapped in a tag block is also sent for translation. The default prompt asks the
+model to keep tag names and attributes while translating their text; existing
+custom prompts remain unchanged. Code fences, inline code and `{{...}}` expressions
+have no additional protection outside a tag block.
 
 The extension does not import, inspect, apply or infer SillyTavern regex rules, and
 does not call Deslopper. Other extensions and ST's normal display pipeline still

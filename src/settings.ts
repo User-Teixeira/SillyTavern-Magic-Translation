@@ -14,7 +14,7 @@ export interface TranslationSettings extends SplitSettings {
   filterCodeBlock: boolean;
   autoMode: 'none' | 'responses' | 'inputs' | 'both';
 }
-export const VERSION = '0.2.0';
+export const VERSION = '0.2.1';
 export const DEFAULT_SPLIT_SETTINGS: SplitSettings = {
   splitChunkChars: 2000,
   splitConcurrency: 2,
@@ -23,6 +23,7 @@ export const DEFAULT_SPLIT_SETTINGS: SplitSettings = {
   splitBoundary: 'line',
 };
 export const DEFAULT_PROMPT = `Translate CURRENT TEXT into Korean, preserving markdown.
+Keep HTML/XML tag names and attributes unchanged; translate the text inside them.
 Use PREVIOUS SOURCE only as context; do not translate, answer, or continue it.
 Return only the translation, enclosed in one markdown code block.
 

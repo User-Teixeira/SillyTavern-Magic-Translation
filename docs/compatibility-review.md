@@ -1,4 +1,24 @@
-# 0.2.0 verification
+# 0.2.1 verification
+
+Edited responses retain their saved translation in the message body until the
+globe button is used to show the edited source. Open editors are left intact;
+the update handler does not trigger translation requests or additional saves.
+
+Tag blocks, standalone/void tags and comments now enter current-source translation
+requests. Whole blocks are excluded from previous-source references before the
+character budget is applied, both for earlier messages and earlier parts in the
+current response. An open block waits until it closes or the source ends. The
+default prompt asks for unchanged tag names/attributes and translated contents;
+custom prompts are retained.
+
+Validation: 74 regression tests, TypeScript checking, production build, optional
+real-host script syntax checking and whitespace checks passed. Tests cover edited
+source display and the manual toggle, tag-only responses, streaming incomplete
+tags, nested/long blocks, and exclusion from history and later-part references.
+The optional real-host assertions were updated for translated tag content; the
+browser runs below apply to 0.2.0 and have not been repeated for 0.2.1.
+
+## 0.2.0 verification (historical)
 
 This version uses one prompt and one split engine. Slash commands, Handlebars,
 preset CRUD, language controls/macros, ST regex integration, rule inference and

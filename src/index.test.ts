@@ -100,19 +100,51 @@ it('uses one engine, one prompt and two slots with no slash/preset/language cont
   expect(mockSend).toHaveBeenCalledTimes(2);
   expect(mockContext.chat[0].extra.display_text).toBe('번역\n번역\n');
 });
-it('does not load or apply regex scripts and keeps complete tag blocks unchanged', async () => {
+it('does not load or apply regex scripts and sends complete tag blocks for translation', async () => {
   mockContext.extensionSettings.regex = [{ promptOnly: true, findRegex: '/FIRST/g', replaceString: 'CHANGED' }];
-  mockContext.extensionSettings.magicTranslation.prompt = '{{prompt}}';
+  Object.assign(mockContext.extensionSettings.magicTranslation, {
+    prompt: 'CURRENT={{prompt}}\nREFERENCE={{previous_source}}',
+    splitContextChars: 1000,
+  });
+  mockSend.mockImplementation(async (_profile, messages) => ({
+    content: messages[0].content.startsWith('CURRENT=<status>')
+      ? '```\n<status>번역된 상태</status>\n```'
+      : '```\n번역\n```',
+  }));
   await emit('generation_started', 'normal', {}, false);
   await stream(first + '<status>raw');
   expect(mockSend).toHaveBeenCalledTimes(1);
-  expect(mockSend.mock.calls[0][1][0].content).toBe(first);
+  expect(mockSend.mock.calls[0][1][0].content).toBe('CURRENT=' + first + '\nREFERENCE=');
   const source = first + '<status>raw</status>' + second;
   mockContext.chat[0].mes = source;
   await stream(source);
   await emit('character_message_rendered', 0);
-  expect(mockContext.chat[0].extra.display_text).toBe('번역\n<status>raw</status>번역\n');
-  expect(JSON.stringify(mockSend.mock.calls)).not.toContain('<status>');
+  expect(mockContext.chat[0].extra.display_text).toBe('번역\n<status>번역된 상태</status>번역\n');
+  expect(mockSend).toHaveBeenCalledTimes(3);
+  const prompts = mockSend.mock.calls.map((call) => call[1][0].content);
+  expect(prompts[1].split('\nREFERENCE=')[0]).toBe('CURRENT=<status>raw</status>');
+  expect(prompts.every((prompt) => !prompt.split('\nREFERENCE=')[1].includes('<status>'))).toBe(true);
+  expect(JSON.stringify(prompts)).not.toContain('CHANGED');
+});
+it('excludes tag contents from history before truncation and from references after a tag-only part', async () => {
+  Object.assign(mockContext.extensionSettings.magicTranslation, {
+    prompt: 'CURRENT={{prompt}}\nREFERENCE={{previous_source}}',
+    splitContextChars: 24,
+  });
+  mockContext.chat.unshift(
+    { mes: '<status>HIDDEN_HISTORY</status>Older', name: 'NPC' },
+    { mes: 'Recent<status>' + 'HIDDEN_HISTORY'.repeat(30) + '</status>', name: 'User', is_user: true },
+  );
+  const tagged = '<status>' + 'HIDDEN_CURRENT'.repeat(30) + '</status>';
+  mockContext.chat[2].mes = tagged + second;
+  await emit('character_message_rendered', 2);
+  const prompts = mockSend.mock.calls.map((call) => call[1][0].content);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0].split('\nREFERENCE=')[0]).toBe('CURRENT=' + tagged);
+  expect(prompts[0].split('\nREFERENCE=')[1]).toContain('Older');
+  expect(prompts[0].split('\nREFERENCE=')[1]).toContain('Recent');
+  expect(prompts.every((prompt) => !prompt.split('\nREFERENCE=')[1].includes('HIDDEN'))).toBe(true);
+  expect(prompts[1]).toBe('CURRENT=' + second + '\nREFERENCE=');
 });
 it('does not restart or cancel when stored source is edited before completion', async () => {
   await emit('generation_started', 'normal', {}, false);
