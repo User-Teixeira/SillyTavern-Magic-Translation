@@ -1,4 +1,23 @@
-# 0.2.1 verification
+# 0.2.2 verification
+
+Pending translation parts show a small, right-aligned `ˋ°•*⁀➷ 📨 1/…` indicator
+at their rendered end. The total becomes known when the source is sealed, and
+each indicator disappears as its part completes. Queued parts are included.
+Indicators are DOM-only: the engine reports offsets and status, while the preview
+inserts nodes into the complete host-formatted message without adding syntax to
+markdown, tag contents, API requests or saved messages. Completion, cancellation,
+chat changes and disabling remove the nodes.
+
+Validation: 79 tests across 11 suites, TypeScript checking, production build and
+whitespace checks passed. The optional real-host test also passed all eight
+desktop/mobile checks on SillyTavern 1.19.1 with stream fade-in disabled and a
+local mock provider. It checked the pending part's label, right alignment and
+rendered width, out-of-order completion, final marker cleanup, source/translation
+persistence, manual translation and disabling during a live preview. No browser
+errors were recorded. Actual Android/Termux devices and paid providers were not
+tested. No runtime dependency was added.
+
+## 0.2.1 verification (historical)
 
 Edited responses retain their saved translation in the message body until the
 globe button is used to show the edited source. Open editors are left intact;

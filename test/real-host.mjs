@@ -251,6 +251,11 @@ try {
       saved: ctx.chat.at(-1).extra.display_text,
       panels: document.querySelectorAll('.magic_translation_preview').length,
       header: body.closest('.mes').querySelector('.ch_name')?.textContent,
+      markers: [...body.querySelectorAll('.magic_translation_part_status')].map((marker) => ({
+        text: marker.textContent,
+        align: getComputedStyle(marker).textAlign,
+        width: marker.getBoundingClientRect().width,
+      })),
     };
   });
   assert.ok(partial.text.indexOf('Alpha source') < partial.text.indexOf('Second translation'));
@@ -258,6 +263,10 @@ try {
   assert.ok(!partial.header.includes('Second translation'));
   assert.equal(partial.saved, undefined);
   assert.equal(partial.panels, 0);
+  assert.deepEqual(partial.markers.map((marker) => marker.text), ['ˋ°•*⁀➷ 📨 1/…']);
+  assert.ok(partial.markers.every((marker) => marker.align === 'right' && marker.width > 0));
+  assert.ok(!partial.source.includes('📨'));
+  await page.screenshot({ path: artifacts + '/desktop-pending-parts.png' });
   check('out-of-order chunk replaces its own source span inside the bubble without changing saved source', partial);
   await page.waitForFunction(
     () => [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.textContent.includes('First translation'),
@@ -292,6 +301,7 @@ try {
       visibleText: body.textContent,
       inlineActive: body.hasAttribute('data-magic-translation-inline'),
       panels: document.querySelectorAll('.magic_translation_preview').length,
+      markers: body.querySelectorAll('.magic_translation_part_status').length,
     };
   });
   assert.equal(saved.error, undefined);
@@ -302,6 +312,8 @@ try {
   assert.ok(saved.display.indexOf('First translation') < saved.display.indexOf('Second translation'));
   assert.equal(saved.swipeDisplay, saved.display);
   assert.equal(saved.panels, 0);
+  assert.equal(saved.markers, 0);
+  assert.ok(!saved.display.includes('📨'));
   assert.equal(saved.inlineActive, false);
   assert.ok(saved.display.includes('<secret>Translated status</secret>'));
   const liveRequests = requests.filter((request) => !request.stream);
@@ -463,10 +475,12 @@ try {
       text: body.textContent,
       active: body.hasAttribute('data-magic-translation-inline'),
       display: ctx.chat.at(-1).extra.display_text,
+      markers: body.querySelectorAll('.magic_translation_part_status').length,
     };
   });
   assert.equal(disabled.active, false);
   assert.equal(disabled.display, undefined);
+  assert.equal(disabled.markers, 0);
   assert.ok(
     disabled.text.includes('Alpha source') &&
       disabled.text.includes('Beta source') &&

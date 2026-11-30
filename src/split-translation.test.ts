@@ -48,6 +48,48 @@ describe('split boundaries', () => {
 });
 
 describe('translation queue', () => {
+  it('publishes pending boundaries immediately, seals totals and removes completed-part indicators', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    const translate = jest.fn((source: string) =>
+      source.startsWith('First')
+        ? first.promise
+        : source.startsWith('Second')
+          ? second.promise
+          : Promise.resolve(source),
+    );
+    const progress = jest.fn();
+    const queue = new SplitTranslation({ ...options, concurrency: 1 }, { translate, progress });
+    queue.update('First!\nSecond!\nTail');
+    expect(progress.mock.calls.at(-1)?.[3]).toMatchObject({
+      pendingParts: [
+        { index: 1, end: 7 },
+        { index: 2, end: 15 },
+      ],
+      totalParts: undefined,
+    });
+    queue.update('First!\nSecond!\nTail', true);
+    expect(progress.mock.calls.at(-1)?.[3]).toMatchObject({
+      pendingParts: [
+        { index: 1, end: 7 },
+        { index: 2, end: 15 },
+        { index: 3, end: 19 },
+      ],
+      totalParts: 3,
+    });
+    first.resolve('첫');
+    await tick();
+    expect(progress.mock.calls.at(-1)?.[3]).toMatchObject({
+      pendingParts: [
+        { index: 2, end: 10 },
+        { index: 3, end: 14 },
+      ],
+      totalParts: 3,
+    });
+    second.resolve('둘');
+    expect(await queue.completion).toBe('첫\n둘\nTail');
+    expect(progress.mock.calls.at(-1)?.[3].pendingParts).toEqual([]);
+  });
   it('places out-of-order translations at their own source spans and retains the growing raw tail', async () => {
     const first = deferred<string>();
     const second = deferred<string>();
@@ -105,6 +147,7 @@ describe('translation queue', () => {
     const progress = jest.fn();
     const queue = new SplitTranslation({ ...options, concurrency: 1 }, { translate, progress });
     queue.update('First!\nSecond!\nThird!\n', true);
+    progress.mockClear(); // The initial pending status is visible before cancellation.
     queue.abort();
     expect(await queue.completion).toBeNull();
     response.resolve('late');

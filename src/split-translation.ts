@@ -60,6 +60,9 @@ export interface SplitPreview {
   text: string;
   source: string;
   translatedParts: number;
+  pendingParts: Array<{ index: number; end: number }>;
+  /** Unknown until the source is sealed. */
+  totalParts?: number;
 }
 
 /** One independent, cancellable translation queue per message. Feed cumulative snapshots,
@@ -168,7 +171,7 @@ export class SplitTranslation {
   private publish(): void {
     if (this.settled) return;
     const translatedParts = this.chunks.filter((part) => part.translation !== undefined).length;
-    if (translatedParts === 0) return;
+    if (this.chunks.length === 0) return;
     let text = '';
     let completed = 0;
     for (const part of this.chunks) {
@@ -176,10 +179,18 @@ export class SplitTranslation {
       text += part.translation;
       completed += 1;
     }
+    let display = '';
+    const pendingParts: SplitPreview['pendingParts'] = [];
+    this.chunks.forEach((part, index) => {
+      display += part.translation ?? part.source;
+      if (part.translation === undefined) pendingParts.push({ index: index + 1, end: display.length });
+    });
     this.callbacks.progress(text, completed, this.chunks.length, {
-      text: this.chunks.map((part) => part.translation ?? part.source).join('') + this.source.slice(this.consumed),
+      text: display + this.source.slice(this.consumed),
       source: this.source,
       translatedParts,
+      pendingParts,
+      totalParts: this.sealed ? this.chunks.length : undefined,
     });
   }
 }

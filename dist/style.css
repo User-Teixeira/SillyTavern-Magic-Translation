@@ -14,3 +14,20 @@
   max-width: 100%;
   min-width: 0;
 }
+
+#chat .mes_text .magic_translation_part_status {
+  display: block;
+  text-align: right;
+  direction: ltr;
+  font-family: var(--mainFontFamily, sans-serif);
+  font-size: 0.72rem;
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1.4;
+  letter-spacing: normal;
+  white-space: nowrap;
+  margin: 0.15em 0;
+  opacity: 0.65;
+  user-select: none;
+  pointer-events: none;
+}

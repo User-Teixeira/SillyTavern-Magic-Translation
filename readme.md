@@ -21,6 +21,13 @@ line/paragraph/sentence boundary and concurrent request limit control splitting.
 For translation during generation, enable streaming on the main chat connection
 and automatic response translation.
 
+While a part is waiting for translation, a small right-aligned
+`ˋ°•*⁀➷ 📨 1/…` indicator marks its end inside the message body. The denominator
+becomes the total part count when the source finishes (for example, `1/3`). Each
+indicator disappears when its part is translated. Completion, stopping, errors
+and disabling the extension clear the indicators. They exist only in the preview
+DOM and are never added to model requests, source text or saved translations.
+
 ## One prompt, two slots
 
 * `{{prompt}}`: the current source part.

@@ -56,7 +56,7 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
       integration.button(id, false);
     },
     preview: (id, _text, _status, view) => {
-      if (view) inline.update(id, view.text);
+      if (view) inline.update(id, view.text, view.pendingParts, view.totalParts);
     },
     clearPreview: (id) => inline.clear(id),
     save: async (id, text) => {

@@ -28,6 +28,76 @@ afterEach(() => {
 });
 
 describe('inline message-body preview', () => {
+  it('places right-side status nodes at pending boundaries and updates an unknown total without changing text', async () => {
+    const { body, preview, message } = setup();
+    const text = 'First original. Second original.';
+    const pending = [
+      { index: 1, end: 15 },
+      { index: 2, end: text.length },
+    ];
+    preview.update(0, text, pending);
+    await flush();
+    const markers = () => [...body().querySelectorAll('.magic_translation_part_status')];
+    expect(markers().map((node) => node.textContent)).toEqual(['ˋ°•*⁀➷ 📨 1/…', 'ˋ°•*⁀➷ 📨 2/…']);
+    expect(markers()[0].previousSibling?.textContent).toBe('First original.');
+    expect(markers()[0].nextSibling?.textContent).toBe(' Second original.');
+    expect(message.extra).toEqual({});
+    expect(message.mes).toBe(text);
+    preview.update(0, text, pending, 2);
+    await flush();
+    expect(markers().map((node) => node.textContent)).toEqual(['ˋ°•*⁀➷ 📨 1/2', 'ˋ°•*⁀➷ 📨 2/2']);
+    preview.update(0, '첫 번역. Second original.', [{ index: 2, end: '첫 번역. Second original.'.length }], 2);
+    await flush();
+    expect(markers().map((node) => node.textContent)).toEqual(['ˋ°•*⁀➷ 📨 2/2']);
+    preview.clear(0);
+    expect(markers()).toEqual([]);
+    expect(body().textContent).toBe(text);
+    preview.dispose();
+  });
+
+  it('keeps complete markdown formatting across a boundary inside an unfinished emphasis prefix', async () => {
+    const { body, preview, format } = setup();
+    format.mockImplementation((text: string) =>
+      text === '**First\nSecond**' ? '<p><strong>First\nSecond</strong></p>' : '<p>' + text + '</p>',
+    );
+    preview.update(0, '**First\nSecond**', [{ index: 1, end: 8 }], 2);
+    await flush();
+    expect(body().querySelectorAll('strong')).toHaveLength(1);
+    expect(body().querySelector('strong')!.firstChild!.textContent).toBe('First');
+    expect(body().querySelector('strong .magic_translation_part_status')).not.toBeNull();
+    expect(body().querySelector('strong')!.lastChild!.textContent).toBe('\nSecond');
+    preview.dispose();
+  });
+
+  it('inserts markers after a complete block and never inserts status syntax into formatter input', async () => {
+    const { body, preview, format } = setup();
+    format.mockImplementation((text: string) =>
+      text === 'Code\nTail' ? '<pre><code>Code</code></pre><p>Tail</p>' : '<pre><code>Code</code></pre>',
+    );
+    preview.update(0, 'Code\nTail', [{ index: 1, end: 5 }], 2);
+    await flush();
+    expect(body().querySelector('pre')!.nextElementSibling?.className).toBe('magic_translation_part_status');
+    expect(body().querySelector('pre')!.textContent).toBe('Code');
+    expect(format.mock.calls.every((call) => !call[0].includes('📨'))).toBe(true);
+    preview.dispose();
+  });
+
+  it('cleans markers on completion and also on a chat switch that prevents restoring the old body', async () => {
+    const { body, preview, message, ctx } = setup();
+    preview.update(0, 'Pending', [{ index: 1, end: 7 }], 1);
+    await flush();
+    message.extra.display_text = 'Saved translation';
+    preview.commit(0, 'Saved translation');
+    expect(body().querySelector('.magic_translation_part_status')).toBeNull();
+    await flush();
+    expect(body().textContent).toBe('Saved translation');
+    preview.update(0, 'Pending again', [{ index: 1, end: 13 }], 1);
+    await flush();
+    ctx.chatId = 'new-chat';
+    preview.clear(0);
+    expect(body().querySelector('.magic_translation_part_status')).toBeNull();
+    preview.dispose();
+  });
   it('replaces text inside the existing bubble without a sibling panel or source/data mutation', async () => {
     const { message, body, preview } = setup();
     preview.update(0, '첫 번역. Second original.');
