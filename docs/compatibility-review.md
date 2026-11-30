@@ -6,7 +6,12 @@
 입력창 번역 제거다. 아래 2026-11-30 실환경 검토는 그 당시 코드에 대한 기록이며
 이 변경의 실환경 검증으로 해석하지 않는다. 이번 변경은 참고 글자 수 총량,
 시간순 문맥, OFF/0자, 프롬프트 정규식, 조각별 요청, 설정 토글, 입력창 비수정,
-전송한 유저 메시지 번역 유지에 대한 자동 회귀 검사를 추가한다.
+전송한 유저 메시지 번역 유지에 대한 자동 회귀 검사를 추가했다.
+
+검증 결과: 회귀 테스트 **70개 통과**, `npx tsc --noEmit` 통과,
+`npm run build` 통과. 빌드된 `dist/index.js`도 작업 브랜치에 포함했다.
+[자동 검사 기록](https://github.com/User-Teixeira/SillyTavern-Magic-Translation/actions/runs/46463436027).
+실제 Android/Termux 및 실제 모델 제공자를 사용한 추가 검증은 하지 않았다.
 
 
 검토일: 2026-11-30. 대상: User-Teixeira/SillyTavern-Magic-Translation의
