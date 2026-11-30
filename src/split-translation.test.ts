@@ -45,21 +45,6 @@ describe('split boundaries', () => {
       expect(sent.length).toBeGreaterThan(1);
     },
   );
-
-  it('does not split inside fenced code or an XML element', () => {
-    expect(findSplitBoundary('```js\nlong code\n', options)).toBe(0);
-    expect(findSplitBoundary('<status>\nlong data\n', options)).toBe(0);
-    const source = '<status>\nlong data\n</status>\nNext';
-    expect(source.slice(0, findSplitBoundary(source, options))).toBe('<status>\nlong data\n</status>\n');
-    const code = '```js\nlong code\n```\nNext';
-    expect(code.slice(0, findSplitBoundary(code, options))).toBe('```js\nlong code\n```\n');
-  });
-
-  it('keeps inline code, comments and quoted attributes intact', () => {
-    expect(findSplitBoundary('`very long\nunfinished', options)).toBe(0);
-    expect(findSplitBoundary('<!-- long\nunfinished', options)).toBe(0);
-    expect(findSplitBoundary('<div title="a > b">\ncontent\n', options)).toBe(0);
-  });
 });
 
 describe('translation queue', () => {
@@ -112,17 +97,6 @@ describe('translation queue', () => {
     queue.update('First!\nTail', true);
     expect(await queue.completion).toBe('First!\nTail');
     expect(translate.mock.calls.map((call) => call[0])).toEqual(['First!\n', 'Tail']);
-  });
-
-  it('accepts cleanup of an unsent tail but rejects rewriting an already submitted prefix', async () => {
-    const queue = new SplitTranslation(options, { translate: async (text) => text, progress: () => {} });
-    queue.update('First!\nUnsent stop marker');
-    expect(queue.update('First!\nEdited', true)).toBe(true);
-    expect(await queue.completion).toBe('First!\nEdited');
-    const other = new SplitTranslation(options, { translate: async (text) => text, progress: () => {} });
-    other.update('First!\n');
-    expect(other.update('Changed!\n')).toBe(false);
-    other.abort();
   });
 
   it('aborts every active request, never starts waiting work and ignores late results', async () => {

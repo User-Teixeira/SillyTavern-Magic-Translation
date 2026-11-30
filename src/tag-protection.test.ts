@@ -1,0 +1,39 @@
+import { firstProtectedSpan, referenceText } from './tag-protection.js';
+import { DEFAULT_SPLIT_OPTIONS, SplitTranslation } from './split-translation.js';
+const options = { ...DEFAULT_SPLIT_OPTIONS, chunkChars: 5 };
+it('protects a complete nested block, including quoted attribute delimiters', () => {
+  const tag = '<status title="a > b"><item>raw</item><br/></status>';
+  expect(firstProtectedSpan('A' + tag + 'B')).toEqual({ start: 1, end: tag.length + 1 });
+});
+it('holds an open tag block but immediately translates preceding ordinary text', async () => {
+  const translate = jest.fn(async (text: string) => text.toUpperCase());
+  const queue = new SplitTranslation(options, { translate, progress: () => {} });
+  queue.update('Before!\n<status>raw');
+  expect(translate).toHaveBeenCalledTimes(1);
+  queue.update('Before!\n<status>raw</status>After!', true);
+  expect(await queue.completion).toBe('BEFORE!\n<status>raw</status>AFTER!');
+  expect(JSON.stringify(translate.mock.calls)).not.toContain('raw');
+});
+it.each(['<status>raw', '<status title="unfinished', '<!-- unfinished'])(
+  'preserves incomplete %s at EOF',
+  async (tag) => {
+    const translate = jest.fn(async (text: string) => text);
+    const queue = new SplitTranslation(options, { translate, progress: () => {} });
+    queue.update(tag, true);
+    expect(await queue.completion).toBe(tag);
+    expect(translate).not.toHaveBeenCalled();
+  },
+);
+it('does not treat arithmetic comparisons as tags', () => {
+  expect(firstProtectedSpan('a < 3 and b > 2')).toBeUndefined();
+});
+it('removes only tag blocks from reference context', () => {
+  expect(referenceText('A <status>raw</status> B `code` {{macro}}')).toBe('A  B `code` {{macro}}');
+});
+it('does not add protection rules for code or macros', async () => {
+  const translate = jest.fn(async (text: string) => text.toUpperCase());
+  const queue = new SplitTranslation(options, { translate, progress: () => {} });
+  queue.update('`code` {{macro}}', true);
+  expect(await queue.completion).toBe('`CODE` {{MACRO}}');
+  expect(translate).toHaveBeenCalledTimes(1);
+});

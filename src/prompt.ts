@@ -1,64 +1,10 @@
-import * as Handlebars from 'handlebars';
-
-if (!Handlebars.helpers['slice']) {
-  Handlebars.registerHelper('slice', function (context, count) {
-    if (!Array.isArray(context)) return [];
-    return context.slice(count);
-  });
-}
-
-if (!Handlebars.helpers['add']) {
-  Handlebars.registerHelper('add', function (value1, value2) {
-    return value1 + value2;
-  });
-}
-
-const HANDLEBARS_CONTROL_PREFIXES = ['#', '/', '!', '>', '{', '&'];
-
-function protectExternalMacros(
-  content: string,
-  params: Record<string, any>,
-  allowNestedParams = false,
-): { content: string; restore: (content: string) => string } {
-  const protectedMacros: string[] = [];
-  const protectedContent = content.replace(/{{\s*([^{}\n]+?)\s*}}/g, (match, expression: string) => {
-    const trimmedExpression = expression.trim();
-    const firstToken = trimmedExpression.split(/\s+/)[0];
-
-    if (
-      !firstToken ||
-      HANDLEBARS_CONTROL_PREFIXES.some((prefix) => firstToken.startsWith(prefix)) ||
-      firstToken.startsWith('@') ||
-      firstToken.startsWith('this.') ||
-      firstToken in params ||
-      (allowNestedParams && firstToken.split('.')[0] in params) ||
-      Handlebars.helpers[firstToken]
-    ) {
-      return match;
-    }
-
-    const placeholder = `__MAGIC_TRANSLATION_EXTERNAL_MACRO_${protectedMacros.length}__`;
-    protectedMacros.push(match);
-    return placeholder;
-  });
-
-  return {
-    content: protectedContent,
-    restore: (renderedContent: string) =>
-      protectedMacros.reduce(
-        (result, macro, index) => result.replace(`__MAGIC_TRANSLATION_EXTERNAL_MACRO_${index}__`, macro),
-        renderedContent,
-      ),
-  };
-}
-
-export function renderPromptTemplate(
-  content: string,
-  params: Record<string, any>,
-  substituteParams: (content: string) => string,
-  allowNestedParams = false,
-): string {
-  const protectedTemplate = protectExternalMacros(content, params, allowNestedParams);
-  const template = Handlebars.compile(protectedTemplate.content, { noEscape: true });
-  return substituteParams(protectedTemplate.restore(template(params)));
+/** Replace only our two slots in one pass; never evaluate source text as a template. */
+export function renderPromptTemplate(template: string, source: string, previousSource: string): string {
+  const hasReference = /{{\s*previous_source\s*}}/.test(template);
+  const rendered = template.replace(/{{\s*(prompt|previous_source)\s*}}/g, (_match, key: string) =>
+    key === 'prompt' ? source : previousSource,
+  );
+  return previousSource && !hasReference
+    ? '# Previous source — reference only, do not translate or answer\n' + previousSource + '\n\n' + rendered
+    : rendered;
 }

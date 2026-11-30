@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import $ from 'jquery';
-import { bindSplitSettings, DEFAULT_SPLIT_SETTINGS } from './split-integration.js';
+import { bindSplitSettings } from './split-integration.js';
+import { DEFAULT_SPLIT_SETTINGS } from './settings.js';
 
 jest.mock('./config.js', () => ({ context: {} }));
 
@@ -18,7 +19,7 @@ describe('split context controls', () => {
         </div>
       </div>`;
     (globalThis as any).$ = $;
-    const settings = { ...DEFAULT_SPLIT_SETTINGS, splitTranslation: true, splitContextChars: 700 };
+    const settings = { ...DEFAULT_SPLIT_SETTINGS, splitContextChars: 700 };
     const save = jest.fn();
     const cancel = jest.fn();
     bindSplitSettings(settings, save, cancel);
@@ -32,9 +33,5 @@ describe('split context controls', () => {
     $('.split_use_context').prop('checked', true).trigger('change');
     expect($('.split_context_chars').prop('disabled')).toBe(false);
     expect(settings.splitContextChars).toBe(700);
-    $('.split_translation').prop('checked', false).trigger('change');
-    expect($('.split_use_context').prop('disabled')).toBe(true);
-    $('.split_translation').prop('checked', true).trigger('change');
-    expect($('.split_use_context').prop('disabled')).toBe(false);
   });
 });

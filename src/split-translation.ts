@@ -1,4 +1,4 @@
-import { firstProtectedSpan, ProtectedRange } from './split-protection.js';
+import { firstProtectedSpan } from './tag-protection.js';
 
 export type SplitBoundary = 'sentence' | 'line' | 'paragraph';
 
@@ -27,82 +27,18 @@ export function normalizeSplitOptions(options: Partial<SplitOptions>): SplitOpti
   };
 }
 
-/** Find completed text boundaries outside fenced code, inline code and HTML/XML elements.
- * Oversized structures stay intact: chunkChars is a target, not a hard truncation limit.
- */
+/** Only ordinary text reaches this splitter; tag blocks are handled separately. */
 export function findSplitBoundary(text: string, options: SplitOptions): number {
-  let fence = '';
-  let inline = '';
-  const tags: string[] = [];
-  const voidTags = new Set([
-    'area',
-    'base',
-    'br',
-    'col',
-    'embed',
-    'hr',
-    'img',
-    'input',
-    'link',
-    'meta',
-    'param',
-    'source',
-    'track',
-    'wbr',
-  ]);
-  for (let i = 0; i < text.length; ) {
-    const rest = text.slice(i);
-    const atLineStart = i === 0 || text[i - 1] === '\n';
-    if (atLineStart && !inline) {
-      const match = /^(?: {0,3})(`{3,}|~{3,})/.exec(rest);
-      if (match) {
-        const marker = match[1];
-        if (!fence) fence = marker;
-        else if (marker[0] === fence[0] && marker.length >= fence.length) fence = '';
-        const lineEnd = text.indexOf('\n', i);
-        // A partial opening/closing line is never a stable split point.
-        if (lineEnd < 0) return 0;
-        i = lineEnd;
-      }
-    }
-    if (!fence && text[i] === '`') {
-      const marker = /^`+/.exec(text.slice(i))![0];
-      if (!inline) inline = marker;
-      else if (inline === marker) inline = '';
-      i += marker.length;
-      continue;
-    }
-    if (!fence && !inline && text[i] === '<') {
-      if (text.startsWith('<!--', i)) {
-        const end = text.indexOf('-->', i + 4);
-        if (end < 0) return 0;
-        i = end + 3;
-        continue;
-      }
-      // Consume attributes, including quoted '>' characters, as a single token.
-      const tag = /^<\/?([A-Za-z][\w:.-]*)(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?\s*\/?>/.exec(rest);
-      if (tag) {
-        const name = tag[1].toLowerCase();
-        if (tag[0].startsWith('</')) {
-          if (tags.at(-1) === name) tags.pop();
-        } else if (!tag[0].endsWith('/>') && !voidTags.has(name)) tags.push(name);
-        i += tag[0].length;
-        continue;
-      }
-      if (/^<\/?[A-Za-z]/.test(rest) && !rest.includes('>')) return 0;
-    }
-    if (!fence && !inline && tags.length === 0 && i >= options.chunkChars) {
-      const boundary =
-        options.boundary === 'paragraph'
-          ? /^\r?\n[ \t]*\r?\n[\s]*/.exec(text.slice(i))
-          : options.boundary === 'line'
-            ? /^\r?\n[\s]*/.exec(text.slice(i))
-            : /[.!?。！？]/.test(text[i - 1] ?? '')
-              ? /^\s+/.exec(text.slice(i))
-              : null;
-      if (boundary) return i + boundary[0].length;
-    }
-    i += 1;
+  for (let i = options.chunkChars; i < text.length; i++) {
+    const boundary =
+      options.boundary === 'paragraph'
+        ? /^\r?\n[ \t]*\r?\n[\s]*/.exec(text.slice(i))
+        : options.boundary === 'line'
+          ? /^\r?\n[\s]*/.exec(text.slice(i))
+          : /[.!?。！？]/.test(text[i - 1] ?? '')
+            ? /^\s+/.exec(text.slice(i))
+            : null;
+    if (boundary) return i + boundary[0].length;
   }
   return 0;
 }
@@ -146,7 +82,6 @@ export class SplitTranslation {
   constructor(
     private options: SplitOptions,
     private callbacks: SplitCallbacks,
-    private protectedRanges: ProtectedRange[] = [],
   ) {
     this.completion = new Promise((resolve) => {
       this.resolve = resolve;
@@ -154,41 +89,16 @@ export class SplitTranslation {
     this.controller.signal.addEventListener('abort', () => this.settle(null), { once: true });
   }
 
-  accepts(text: string): boolean {
-    // Only submitted text is immutable. Providers and ST may still clean up the
-    // unsent tail (e.g. remove a final stop marker or trim trailing whitespace).
-    const prefix = this.source.slice(0, this.consumed);
-    return text.startsWith(prefix) || (prefix.startsWith(text) && /^\s*$/.test(prefix.slice(text.length)));
-  }
-
   update(text: string, final = false): boolean {
     if (this.sealed || this.settled) return false;
-    if (!this.accepts(text)) return false;
-    // ST can trim the final newline after its text has already been translated.
-    // Reconcile only an all-whitespace suffix, never edits to submitted content.
-    if (text.length < this.consumed) {
-      let remove = this.consumed - text.length;
-      for (let i = this.chunks.length - 1; remove > 0 && i >= 0; i--) {
-        const chunk = this.chunks[i];
-        const length = Math.min(remove, chunk.source.length);
-        chunk.source = chunk.source.slice(0, chunk.source.length - length);
-        remove -= length;
-        if (chunk.translation !== undefined)
-          chunk.translation =
-            chunk.preserved || !chunk.source.trim()
-              ? chunk.source
-              : chunk.translation.trimEnd() + (chunk.source.match(/\s*$/)?.[0] ?? '');
-      }
-      this.consumed = text.length;
-    }
     this.source = text;
     let remaining = text.slice(this.consumed);
     for (;;) {
-      const span = firstProtectedSpan(remaining, this.protectedRanges);
+      const span = firstProtectedSpan(remaining);
       const plainEnd = span?.start ?? remaining.length;
       const plain = remaining.slice(0, plainEnd);
       const preserved = span?.start === 0;
-      const dispatchPrefix = span && !span.partial;
+      const dispatchPrefix = span;
       const end = preserved
         ? (span.end ?? (final ? remaining.length : 0))
         : findSplitBoundary(plain, this.options) || (dispatchPrefix || final ? plainEnd : 0);

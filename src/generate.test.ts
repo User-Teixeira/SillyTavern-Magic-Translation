@@ -15,10 +15,6 @@ jest.mock('./config.js', () => ({
   },
 }));
 
-jest.mock('sillytavern-utils-lib/config', () => ({
-  st_echo: jest.fn(),
-}));
-
 import { sendGenerateRequest } from './generate.js';
 
 describe('sendGenerateRequest', () => {

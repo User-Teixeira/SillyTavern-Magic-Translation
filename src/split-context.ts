@@ -7,9 +7,7 @@ export interface ContextMessage {
 
 /** One snapshot/selector per message. Selection happens before awaiting any API request. */
 export function createSplitContext(history: ContextMessage[], characters: number, enabled = true) {
-  const limit = enabled
-    ? Math.max(0, Math.min(10000, Math.trunc(Number.isFinite(characters) ? characters : 1000)))
-    : 0;
+  const limit = enabled ? Math.max(0, Math.min(10000, Math.trunc(Number.isFinite(characters) ? characters : 1000))) : 0;
   let remaining = limit;
   const bounded: ContextMessage[] = [];
   // Budget the chronological concatenation, retaining the latest text across at most two messages.

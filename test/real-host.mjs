@@ -137,7 +137,11 @@ try {
       // APP_READY is replayed by the host for late subscribers.
       await new Promise((resolve) => eventSource.once(event_types.APP_READY, resolve));
     });
-    await page.waitForFunction(() => !!SillyTavern.getContext().SlashCommandParser.commands['magic-translate']);
+    await page.evaluate(async () => {
+      const extension = await import('/scripts/extensions/third-party/SillyTavern-Magic-Translation/dist/index.js');
+      await extension.onEnable();
+    });
+    await page.waitForSelector('.magic-translation-settings .prompt', { state: 'attached' });
   };
   await prepare(page);
   const lifecycle = await page.evaluate(async () => {
@@ -152,7 +156,7 @@ try {
     for (let i = 0; i < 3; i++) {
       await manager.disableExtension('third-party/SillyTavern-Magic-Translation', false);
       if (document.querySelector('.magic-translation-settings')) throw new Error('Settings not removed');
-      if (ctx.SlashCommandParser.commands['magic-translate']) throw new Error('Command not removed');
+      if (ctx.SlashCommandParser.commands['magic-translate']) throw new Error('Retired command');
       await manager.enableExtension('third-party/SillyTavern-Magic-Translation', false);
       await module.onEnable();
       if (document.querySelectorAll('.magic-translation-settings').length !== 1) throw new Error('Duplicate settings');
@@ -171,25 +175,8 @@ try {
     (await import('/scripts/power-user.js')).power_user.stream_fade_in = fadeIn;
     window.__hostReview = { core };
     const settings = ctx.extensionSettings.magicTranslation;
-    ctx.extensionSettings.regex = [
-      {
-        id: 'review-excluded-status',
-        scriptName: 'Review protected status',
-        findRegex: '/<secret>[\\s\\S]*?<\\/secret>/g',
-        replaceString: '',
-        trimStrings: [],
-        placement: [2],
-        disabled: false,
-        markdownOnly: false,
-        promptOnly: true,
-        runOnEdit: true,
-        substituteRegex: 0,
-        minDepth: null,
-        maxDepth: null,
-      },
-    ];
     settings.autoMode = 'none';
-    settings.promptPresets.default.content = 'Translate only this fragment into English: {{prompt}}';
+    settings.prompt = 'Translate only this fragment into English: {{prompt}}';
     // The initial application load owns the character-list refresh. Do not race a second refresh.
     await ctx.selectCharacterById(0);
     if (SillyTavern.getContext().characterId === undefined) throw new Error('Character selection did not complete');
@@ -219,9 +206,7 @@ try {
     });
     Object.assign(settings, {
       profile: 'mock-translator',
-      targetLanguage: 'en',
       autoMode: 'responses',
-      splitTranslation: true,
       splitChunkChars: 100,
       splitBoundary: 'line',
       splitConcurrency: 2,
@@ -230,6 +215,9 @@ try {
     core.setOnlineStatus('mock-model');
     ctx.saveSettingsDebounced();
     document.querySelector('#send_textarea').value = 'Review request';
+    ctx.eventSource.once(ctx.eventTypes.MESSAGE_RECEIVED, (id) => {
+      ctx.chat[id].mes += '\nHOST_EDIT_AFTER_STREAM';
+    });
     window.__generationDone = false;
     window.__generation = ctx
       .generate('normal')
@@ -285,7 +273,7 @@ try {
   assert.equal(live.active, true);
   assert.ok(live.text.indexOf('First translation') < live.text.indexOf('Second translation'));
   assert.ok(live.streamResult.includes('<secret>') && !live.streamResult.includes('</secret>'));
-  check('real main stream overlaps translation while a prompt-regex exclusion is still unclosed', live);
+  check('real main stream overlaps translation while a protected tag block is still unclosed', live);
   await page.screenshot({ path: artifacts + '/desktop-live.png' });
   await page.waitForFunction(() => window.__generationDone || window.__generationError, null, { timeout: 30000 });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -306,6 +294,8 @@ try {
   });
   assert.equal(saved.error, undefined);
   assert.ok(saved.source.startsWith('Alpha source'));
+  assert.ok(saved.source.includes('HOST_EDIT_AFTER_STREAM'));
+  assert.ok(!saved.display.includes('HOST_EDIT_AFTER_STREAM'));
   assert.ok(saved.display.includes('First translation'));
   assert.ok(saved.display.indexOf('First translation') < saved.display.indexOf('Second translation'));
   assert.equal(saved.swipeDisplay, saved.display);
@@ -323,16 +313,19 @@ try {
   assert.ok(!saved.visibleText.includes('Alpha source') && !saved.visibleText.includes('Beta source'));
   check('final translation remains visible in the actual DOM after generation and next paints', saved);
   await page.screenshot({ path: artifacts + '/desktop-final.png' });
-  const beforeOff = requests.length;
-  await page.evaluate(async () => {
+  const beforeManual = requests.length;
+  await page.evaluate(() => {
     const ctx = SillyTavern.getContext();
-    ctx.extensionSettings.magicTranslation.splitTranslation = false;
+    ctx.extensionSettings.magicTranslation.autoMode = 'none';
     const message = ctx.chat.at(-1);
+    message.mes = 'Short manual request.';
     delete message.extra.display_text;
-    await ctx.eventSource.emit(ctx.eventTypes.CHARACTER_MESSAGE_RENDERED, ctx.chat.length - 1);
+    ctx.updateMessageBlock(ctx.chat.length - 1, message);
+    document.querySelector('#chat .mes.last_mes .mes_magic_translation_button').click();
   });
-  assert.equal(requests.length - beforeOff, 1);
-  check('OFF uses exactly one whole-message translation request');
+  await page.waitForFunction(() => SillyTavern.getContext().chat.at(-1).extra.display_text === 'Final translation');
+  assert.equal(requests.length - beforeManual, 1);
+  check('short manual translation uses the same engine with one request');
   await page.evaluate(async () => {
     await SillyTavern.getContext().saveChat();
     SillyTavern.getContext().saveSettingsDebounced();
@@ -392,7 +385,6 @@ try {
     await ctx.selectCharacterById(0);
     Object.assign(settings, {
       autoMode: 'responses',
-      splitTranslation: true,
       splitChunkChars: 100,
       splitContextChars: 0,
     });
@@ -440,7 +432,7 @@ try {
   await mobile.screenshot({ path: artifacts + '/mobile-final.png' });
   await page.evaluate(() => {
     const ctx = SillyTavern.getContext();
-    ctx.extensionSettings.magicTranslation.splitTranslation = true;
+    ctx.extensionSettings.magicTranslation.autoMode = 'responses';
     document.querySelector('#send_textarea').value = 'Disable during live preview';
     window.__disableDone = false;
     window.__disableGeneration = ctx.generate('normal').then(() => {

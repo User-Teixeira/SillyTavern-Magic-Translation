@@ -1,133 +1,36 @@
-# SillyTavern 확장 호환성 검토
+# 0.2.0 verification
 
-## 현재 동작: 0.1.3 스트리밍 정규식 처리
+This version uses one prompt and one split engine. Slash commands, Handlebars,
+preset CRUD, language controls/macros, ST regex integration, rule inference and
+source-change comparison/retry/cancellation paths have been removed. Earlier
+0.1.x behavior is historical and is not the current contract.
 
-프롬프트용 정규식 존재 여부만으로 전체 응답을 기다리는 경로를 제거했다.
-이 절이 현재 동작이며, 아래 이전 버전의 일괄 대기·전체 필터 설명은 과거 기록이다.
+A small tag scanner preserves complete `<tag>...</tag>` blocks and their content,
+including nested blocks and quoted attributes. It does not attempt to protect
+arbitrary user patterns, fenced code or macro expressions. Stream parts are fixed
+once submitted; finalization uses the stream snapshot even if saved `mes` changes.
+Explicit stop and chat/message/swipe identity checks are retained.
 
-- 일반 본문은 생성 중 경계가 확보되는 대로 번역한다. 보호 구간이 시작되면
-  그 앞의 짧은 본문도 먼저 보내며, 미완성 구간부터만 보류한다.
-- 코드 펜스·인라인 코드·HTML 주석·태그·중첩 매크로는 원문을 보존한다.
-  일반 HTML 태그 자체를 보존하므로 바깥 `<div>`가 닫힐 때까지 본문을 기다리지 않는다.
-- 활성 AI-output prompt 정규식 중 빈 문자열로 치환하는
-  `리터럴 시작 + lazy wildcard + 리터럴 끝` 패턴은 보호 범위로 읽는다.
-  대소문자 무시, 스트림 중 나뉘어 도착한 시작 마커도 처리한다.
-  끝이 오지 않은 보호 꼬리는 EOF에도 원문으로 보존하며 API에 보내지 않는다.
-- 보호된 부분은 다음 조각의 참고 문맥에서도 제외한다. 일반 정규식은 각 번역 대상
-  조각에 적용한다. 복잡한 캡처·lookaround·앵커·동적 매크로 패턴을 임의로 해석해
-  전체 메시지 처리와 같다고 보장하지 않는다. 상세 범위는 README에 명시했다.
-- 작업은 표시용 prompt 필터 결과가 아니라 원문 구간으로 추적한다. 실리태번의
-  줄 끝 공백 정리와 최종 공백 꼬리 제거를 구분해서 완료된 번역을 재요청하지 않는다.
-  실제 원문 접두사가 바뀐 경우에는 기존 작업을 취소하고 최신 내용으로 즉시 재시작한다.
-- 본체 cleanUpMessage를 중복 호출하지 않는다. 정규식 치환 매크로의 부작용을
-  두 번 실행하지 않으면서, 본체의 무조건적인 줄 끝 공백 정리만 일치시킨다.
+The selected old preset and language are migrated into an ordinary prompt, with
+only `{{prompt}}` and `{{previous_source}}` evaluated for future requests. Existing
+custom advanced expressions are literal text and should be simplified by the user.
+The runtime has no npm dependencies; production JS decreased from 225,562 bytes
+(0.1.3) to 78,649 bytes, about 65% smaller.
 
-검증: **88개 회귀 테스트**, TypeScript 검사, production 빌드 통과.
-실제 SillyTavern **1.19.1 / release 82b64a4**와 로컬 모의 API에서 데스크톱 및
-모바일 터치 화면을 검사했다. 스트림 fade-in OFF/ON 양쪽에서 통과했다. 프롬프트 정규식의 보호 블록이 닫히기 전에 본문 번역이
-표시됨, 원문/보호 블록 보존, 최종 번역 DOM, 다른 확장 리스너 보존,
-비활성화 시 복구, OFF 모드의 단일 요청을 확인했다. 두 본문 조각과 마지막 꼬리의
-번역 요청은 총 3회였으며 생성 완료 시 앞 조각을 재요청하지 않았다.
-실제 Android/Termux 기기, 실제 유료 제공자, 모든 정규식·서드파티 확장 조합을
-검증한 것은 아니다.
+Validation: 63 regression tests, TypeScript checking and production build passed.
+Coverage includes prompt migration, literal substitution, nested/incomplete tags,
+context controls, fixed source snapshots, no automatic failure retry, cancellation
+of owned work on explicit stop/disable and chat/swipe changes, and single-engine
+manual/automatic sent-user-message translation.
 
+Real-host verification passed on SillyTavern 1.19.1 (release commit 82b64a4),
+with stream fade-in both enabled and disabled. Desktop and mobile touch viewport
+checks covered translation during generation, out-of-order chunk completion,
+protected tag blocks, final visible DOM and swipe persistence, ignoring a saved
+source edit after the stream, a short manual translation through the same engine,
+settings restoration and enable/disable cleanup. Each run completed eight checks
+with no browser errors, using a local mock OpenAI server.
 
-## 2026-12-01 변경 사항
-
-이후 변경은 첫 조각의 직전 두 메시지 문맥, 전체 분할 문맥 참조 체크박스,
-입력창 번역 제거다. 아래 2026-11-30 실환경 검토는 그 당시 코드에 대한 기록이며
-이 변경의 실환경 검증으로 해석하지 않는다. 이번 변경은 참고 글자 수 총량,
-시간순 문맥, OFF/0자, 프롬프트 정규식, 조각별 요청, 설정 토글, 입력창 비수정,
-전송한 유저 메시지 번역 유지에 대한 자동 회귀 검사를 추가했다.
-
-검증 결과: 회귀 테스트 **70개 통과**, `npx tsc --noEmit` 통과,
-`npm run build` 통과. 빌드된 `dist/index.js`도 작업 브랜치에 포함했다.
-[자동 검사 기록](https://github.com/User-Teixeira/SillyTavern-Magic-Translation/actions/runs/46463436027).
-실제 Android/Termux 및 실제 모델 제공자를 사용한 추가 검증은 하지 않았다.
-
-
-검토일: 2026-11-30. 대상: User-Teixeira/SillyTavern-Magic-Translation의
-`ee5393a`에서 시작한 분할 번역 구현과 `4b9962e` 이후 본문 내 부분 번역 표시 변경.
-
-## 확인 환경과 한계
-
-- 실제 SillyTavern **1.19.1 / release `82b64a4`**를 별도 데이터 디렉터리로 실행했다.
-- 데스크톱 Chromium 1365×900, 터치·모바일 에뮬레이션 390×844를 사용했다.
-- 실제 본체의 생성 함수, 스트리밍 처리기, 이벤트 버스, DOM, 연결 프로필 요청 서비스,
-  설정·채팅 저장 API 및 확장 관리자의 disable/enable 훅을 사용했다.
-- 모델 제공자만 로컬 OpenAI 호환 모의 서버로 대체했다. 유료 API 호출은 하지 않았다.
-  Horde의 시작 상태 조회도 외부 네트워크 대신 모의 응답을 사용했다.
-- 실제 Android·Termux, iOS·Safari, 이전 SillyTavern 버전, 실제 Gemini/Vertex/프록시,
-  모든 서드파티 확장 조합을 검증한 것은 아니다.
-
-## 발견한 문제와 수정
-
-| 중요도 | 기존 문제 | 수정 |
-|---|---|---|
-| 높음 | 비활성화·재활성화 때 UI, 전역 클릭 처리기, 이벤트 구독, 진행 요청의 정리 경로가 없었다. | manifest enable/disable/delete 훅, 초기화 직렬화, 인스턴스 중복 방지, 소유한 리스너만 제거하는 자원 관리자를 추가했다. |
-| 높음 | 본체의 `handleDropdown()`은 프로필 이벤트 리스너를 등록하지만 해제 함수를 반환하지 않는다. 재초기화하면 이전 DOM 참조가 남을 수 있었다. | 공개 프로필 조회 기능을 이용한 자체 드롭다운 갱신과 해제 가능한 프로필 이벤트 구독으로 교체했다. 본체 이벤트 버스를 가로채거나 수정하지 않는다. |
-| 높음 | 비분할 경로도 API 결과를 기다리는 동안 채팅·메시지·스와이프·입력 초안이 바뀌면 늦은 결과를 잘못 적용할 수 있었다. | 요청 취소와 채팅 식별자, 메시지 객체, 원문, 스와이프, 입력 초안 및 활성 인스턴스 검사를 추가했다. |
-| 높음 | 분할 경로가 최종 `CHARACTER_MESSAGE_RENDERED` 처리에서 즉시 반환해 뒤의 확장이 번역 완료 전에 실행될 수 있었다. | 토큰 이벤트에서는 기다리지 않고, 최종 메시지 이벤트에서는 번역·저장을 기다린 뒤 다음 리스너로 진행한다. |
-| 중간 | 현재 메시지의 번역문과 `swipe_info`의 번역문이 달라질 수 있었다. 원문 보기로 전환한 상태도 저장되지 않았다. | 활성 스와이프의 `extra`만 동기화하고 저장한다. 다른 스와이프와 원문은 보존한다. |
-| 중간 | 본체의 스트림 오류가 최종 렌더 이벤트 없이 끝나면 분할 작업이 남을 수 있었다. | 본체 스트리밍 처리기의 abort signal을 읽어 번역 작업만 취소하고, 종료·비활성화 때 이 리스너를 해제한다. 본체의 abort controller를 취소하지 않는다. |
-| 중간 | 취소한 생성 상태가 이후 메시지 편집의 자동 번역까지 막을 수 있었다. | 취소 상태를 해당 메시지에 연결하고 편집 시 무효화한다. |
-| 중간 | `IMPERSONATE_READY`는 메시지 번호가 아니라 생성된 문자열을 전달한다. | 문자열 인자를 별도로 처리한다. 사용자 입력 초안이 바뀌었으면 늦은 결과를 적용하지 않는다. |
-| 중간 | 다른 확장이 같은 `extra.display_text`에 결과를 쓰는 동안 덮어쓸 수 있었다. | 요청 시작 시 값과 저장 직전 값을 비교해, 다른 결과가 들어왔으면 저장하지 않는다. 동시 번역기 간 완전한 상호 배제는 보장하지 않는다. |
-| 낮음 | 분할 설정 CSS와 메시지 선택자가 필요 이상으로 넓었다. 명령 등록도 다른 명령을 덮어쓸 수 있었다. | 설정 CSS를 확장 루트 아래로 제한하고 메시지는 `#chat` 안에서 찾는다. 기존 슬래시 명령은 덮어쓰지 않으며 해제 시에도 자기 명령만 제거한다. |
-
-## 요청한 검토 기준별 결과
-
-| 기준 | 확인 내용 | 검증 범위 |
-|---|---|---|
-| 본체 기능·UI·이벤트 영향 | 본체 생성·연결 설정을 덮어쓰지 않는다. 토큰 이벤트는 번역을 기다리지 않는다. 최종 이벤트 순서, 생성 중 미리보기, OFF 요청 1회를 확인했다. | 실제 호스트 + 회귀 테스트 |
-| API·이벤트·DOM 사용 | 공식 `getContext`, 이벤트 버스, 연결 프로필 요청, `extra.display_text`, 확장 manifest 훅을 사용한다. `streamingProcessor`는 읽고 그 abort signal만 구독한다. | 본체 소스 대조 + 실제 호스트 |
-| 다른 확장과 충돌 | 다른 이벤트 리스너·슬래시 명령 보존, CSS 범위, 진행 중 다른 번역 결과 보존을 확인했다. | 실제 호스트의 별도 리스너 + 모의 테스트. 전체 확장 조합은 미검증 |
-| 중복 초기화·재실행 | 확장 관리자에서 disable/enable을 3회 반복하고 중복 enable을 호출했다. 설정 패널과 메뉴가 하나씩 남고 OFF 요청도 1회였다. 동시 초기화는 모의 테스트했다. | 실제 호스트 + 모의 테스트 |
-| 채팅·캐릭터·메시지 흐름 | 실제 캐릭터 선택과 생성·최종 저장을 확인했다. 변경·삭제·스와이프·편집·재생성·취소·늦은 응답은 자원 해제와 메시지 식별 검사로 보호하고 회귀 테스트했다. | 일부 실제 호스트, 나머지 소스·모의 테스트. 모든 UI 경로의 실환경 검증은 아님 |
-| 비활성화·종료 | 이벤트, 문서 클릭 처리기, UI, 자기 슬래시 명령, 요청 및 abort/beforeunload 리스너를 정리한다. 진행 중인 메시지 본문에만 MutationObserver를 두며, 해제 시 연결과 대기 중인 animation frame을 정리한다. 주기 타이머는 없다. | 실제 disable/enable 훅 + 회귀 테스트 |
-| 데이터 구분·저장·복원 | 전역 옵션은 `extensionSettings.magicTranslation`, 메시지 번역은 메시지 `extra`와 활성 `swipe_info`에 저장한다. 진행 대기열은 메모리에만 둔다. 프로필 재로드 복원과 채팅 저장 API 실행을 확인했다. | 실제 호스트 + 회귀 테스트 |
-| 데스크톱·모바일 | 데스크톱·모바일 에뮬레이션에서 본문 내 부분 번역과 최종 DOM 표시, 모바일 패널 열기·스크롤과 화면 너비 내 컨트롤 배치를 확인했다. | 실제 Chromium + 모바일 에뮬레이션. 실제 모바일 기기 미검증 |
-| 기존 기능 덮어쓰기 | 본체 파일을 변경하거나 전역 fetch·이벤트 버스를 패치하지 않는다. 기존 입력 번역 경로와 분할 OFF 경로를 회귀 테스트했다. | 소스 + 모의 테스트 + 실제 OFF 요청 확인 |
-| 미검증 항목 구분 | 아래 조합은 검증 완료로 표시하지 않는다. | 명시적 제한 |
-
-## 남아 있는 호환성 범위
-
-1. `extra.display_text`는 본체와 여러 번역 확장이 공유하는 표시 필드다. 다른 확장이
-   저장 이후 다시 덮어쓰는 동작까지 이 확장이 통제할 수는 없다. 동일 메시지를 두 자동
-   번역기가 동시에 처리하는 구성은 검증하지 않았다.
-2. TTS, 정규식, 상태창, 로어북, 자동 재생성, 그룹 채팅, 도구 호출 등 모든 확장의 모든
-   조합을 실환경 검증한 것은 아니다. 메시지 이벤트 순서를 보존하는 회귀 검사는 이를
-   대신하는 포괄적 호환성 보장이 아니다.
-3. 적용 대상 프롬프트 정규식이 있으면 완성된 응답을 먼저 필터링한 뒤 분할 번역한다.
-   임의 정규식의 미완성 구간을 외부 API로 보내지 않기 위한 의도적인 대체 경로다.
-4. 이전 본체에서 manifest 라이프사이클 훅 지원이 다르면 즉시 비활성화·재활성화의
-   정리 동작을 보장하지 않는다. 해당 버전에서는 본체가 요구하는 페이지 재로드가 필요하다.
-5. 비활성화는 저장된 설정·번역문을 지우지 않는다. CSS 파일 링크도 본체 로더의 소유다.
-   확장 UI가 제거되면 확장 범위로 제한한 CSS는 다른 본체 요소에 적용되지 않는다.
-6. 제공자별 동시 요청 제한, 요금, 인증, 스트리밍 규격 차이는 로컬 모의 제공자 검증 범위 밖이다.
-
-## 본문 내 부분 번역 표시 추가 검토
-
-- 별도 미리보기 박스를 제거하고 기존 `.mes_text` 안에서 번역이 끝난 조각만 해당 원문 위치를 대체한다. 미완료 조각과 새로 도착한 꼬리 부분은 원문을 유지한다. 조각 완료 순서와 표시 순서는 독립적이다.
-- 본체의 `messageFormatting` 경로를 사용한다. 추가 wrapper 없이 주석으로 자기 렌더를 식별하며 테마의 직계 자식 선택자에 불필요한 계층을 추가하지 않는다.
-- 스트리밍 중 `mes`와 `extra.display_text`를 바꾸지 않는다. 최종 완료 후 기존 저장 경로로 `extra.display_text`와 활성 스와이프를 저장한다.
-- 진행 중인 본문에만 Observer를 연결하고 자체 쓰기 중에는 해제해 재귀 갱신을 막는다. 본체가 본문 내용을 다시 그리면 animation frame 하나로 모아 다시 표시한다. 다른 확장이 추가한 내부 장식만으로는 재렌더하지 않는다. 다른 확장과 모든 DOM 변경 조합을 보장하지는 않는다.
-- 저장 뒤 한 프레임에서 공식 메시지 갱신 함수를 한 번 호출해 마지막 본체 렌더와의 전환을 안정화한다. 채팅·메시지 객체·스와이프·원문·저장된 번역이 바뀌면 건너뛰며 영구 Observer는 남기지 않는다.
-- 실제 호스트에서 스트림 fade-in OFF/ON, 데스크톱·모바일 본문 표시를 검사했다. 진행 중 확장 비활성화 시 원문 복원 및 늦은 번역이 재등장하지 않는 동작도 실제 호스트에서 확인했다.
-- 60개 회귀 테스트에 본문 위치, 역순 완료, 새 원문 꼬리, 본체 재렌더, 취소·비활성화, 다른 채팅·표시값 보호 검사를 포함했다.
-- 실제 호스트 검사는 저장값만 확인하던 기존 검사를 강화해, 생성 종료와 다음 프레임 후 **실제 `.mes_text`에 최종 번역이 남는지** 확인한다. 이전 검사의 저장값 확인만으로 최종 화면까지 보장한 것으로 해석하지 않는다.
-
-## 재현
-
-기본 검사: `npm ci`, `npm test -- --runInBand`, `npx tsc --noEmit`, `npm run build`.
-
-실제 호스트 검사는 `test/real-host.mjs`에 있다. 별도 SillyTavern checkout의
-`public/scripts/extensions/third-party/SillyTavern-Magic-Translation`에 이 작업 폴더를 설치하고
-`ST_REVIEW_ROOT`를 지정한다. Playwright와 Chromium이 별도로 필요하며,
-`PLAYWRIGHT_MODULE`, `CHROMIUM_EXECUTABLE` 또는 `BROWSER_BINARY_MODULE`로 경로를 지정할 수 있다.
-검사 스크립트는 별도 데이터 디렉터리와 로컬 모의 모델 서버를 사용하며 유료 키가 필요 없다.
-`ST_REVIEW_DATA`, `ST_REVIEW_ARTIFACTS`로 데이터와 결과 경로를 정할 수 있다.
-`ST_REVIEW_FADE_IN=1`로 본체 스트림 fade-in을 켠 경로도 검사한다.
-
-참고: [공식 확장 개발 문서](https://docs.sillytavern.app/for-contributors/writing-extensions/),
-[검토한 본체 버전](https://github.com/SillyTavern/SillyTavern/tree/82b64a4).
+Actual Android/Termux devices, paid model providers and every third-party extension
+combination have not been tested. Real-host checks are in `test/real-host.mjs` and
+use an isolated SillyTavern instance and a local mock OpenAI server.
