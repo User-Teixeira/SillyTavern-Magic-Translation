@@ -38,7 +38,19 @@ jest.mock(
   () => ({
     regex_placement: { USER_INPUT: 1, AI_OUTPUT: 2 },
     getRegexScripts: () => mockRegex,
-    getRegexedString: (text: string) => text.replace(/<secret>[\s\S]*?<\/secret>/g, ''),
+    getRegexedString: (text: string, placement: number) => {
+      let value = text.replace(/<secret>[\s\S]*?<\/secret>/g, '');
+      for (const script of mockRegex) {
+        if (script.disabled || !script.promptOnly || !script.placement?.includes(placement) || !script.findRegex)
+          continue;
+        const find = /^\/(.*)\/([a-z]*)$/.exec(script.findRegex);
+        value = value.replace(
+          new RegExp(find ? find[1] : script.findRegex, find ? find[2] : 'g'),
+          script.replaceString ?? '',
+        );
+      }
+      return value;
+    },
   }),
   { virtual: true },
 );
@@ -337,19 +349,48 @@ describe('extension integration', () => {
     expect(mockContext.saveChat).not.toHaveBeenCalled();
   });
 
-  it('does not send incomplete regex-excluded text and filters full source before splitting', async () => {
+  it('translates ordinary text while an excluded block is still streaming and preserves that block', async () => {
     Object.assign(mockSettings, { splitTranslation: true, splitChunkChars: 100 });
-    mockRegex = [{ promptOnly: true, placement: [2] }];
+    mockRegex = [
+      { promptOnly: true, placement: [2], findRegex: '/<secret>[\\s\\S]*?<\\/secret>/g', replaceString: '' },
+    ];
     mockContext.streamingProcessor = { messageId: 0, type: 'normal', continueMessage: '' };
     await mockContext.eventSource.emit('generation_started', 'normal', {}, false);
     await mockContext.eventSource.emit('stream_token_received', first + '<secret>PRIVATE');
-    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockSend).toHaveBeenCalledTimes(1);
     mockContext.chat[0].mes = first + '<secret>PRIVATE\nSTILL PRIVATE</secret>' + second;
     await mockContext.eventSource.emit('character_message_rendered', 0);
     await tick();
     expect(mockSend).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(mockSend.mock.calls)).not.toContain('PRIVATE');
+    expect(mockContext.chat[0].extra.display_text).toBe('번역\n<secret>PRIVATE\nSTILL PRIVATE</secret>번역\n');
+  });
+
+  it('applies prompt replacements per live segment without re-requesting completed parts at EOF', async () => {
+    Object.assign(mockSettings, { splitTranslation: true, splitChunkChars: 100, splitContextChars: 0 });
+    mockSettings.promptPresets.default.content = '{{prompt}}|{{message.mes}}|{{chat_1}}';
+    mockRegex = [{ promptOnly: true, placement: [2], findRegex: '/FIRST/g', replaceString: 'RENAMED' }];
+    mockContext.streamingProcessor = { messageId: 0, type: 'normal', continueMessage: '' };
+    await mockContext.eventSource.emit('generation_started', 'normal', {}, false);
+    await mockContext.eventSource.emit('stream_token_received', first);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend.mock.calls[0][1][0].content).toBe(Array(3).fill(first.replace(/FIRST/g, 'RENAMED')).join('|'));
+    await tick();
+    expect(mockContext.saveChat).not.toHaveBeenCalled();
+    await mockContext.eventSource.emit('stream_token_received', first + second);
+    await mockContext.eventSource.emit('character_message_rendered', 0);
+    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect(mockContext.chat[0].mes).toBe(first + second);
     expect(mockContext.chat[0].extra.display_text).toBe('번역\n번역\n');
+  });
+
+  it('starts streaming even on an older host without regex script inspection', async () => {
+    Object.assign(mockSettings, { splitTranslation: true, splitChunkChars: 100 });
+    jest.requireMock('../../../regex/engine.js').getRegexScripts = undefined;
+    mockContext.streamingProcessor = { messageId: 0, type: 'normal', continueMessage: '' };
+    await mockContext.eventSource.emit('generation_started', 'normal', {}, false);
+    await mockContext.eventSource.emit('stream_token_received', first);
+    expect(mockSend).toHaveBeenCalledTimes(1);
   });
 
   it('keeps automatic sent-user-message translation as a single request when splitting is enabled', async () => {
@@ -391,7 +432,9 @@ describe('extension integration', () => {
 
   it.each([false, true])('omits all context when disabled or zero-length (enabled=%s)', async (enabled) => {
     Object.assign(mockSettings, {
-      splitTranslation: true, splitChunkChars: 100, splitUseContext: enabled,
+      splitTranslation: true,
+      splitChunkChars: 100,
+      splitUseContext: enabled,
       splitContextChars: enabled ? 0 : 1000,
     });
     mockSettings.promptPresets.default.content =

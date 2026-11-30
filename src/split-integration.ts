@@ -4,6 +4,7 @@ import { normalizeSplitOptions, SplitBoundary } from './split-translation.js';
 import { ExtensionResources } from './resources.js';
 import { chatIdentity } from './message-state.js';
 import { InlinePreview } from './inline-preview.js';
+import { promptProtectedRanges } from './split-protection.js';
 // Resolved relative to dist/index.js by SillyTavern at runtime.
 // @ts-ignore
 import * as regexEngine from '../../../regex/engine.js';
@@ -30,7 +31,6 @@ interface Integration {
   resources: ExtensionResources;
   settings: () => SplitSettings;
   automatic: () => boolean;
-  filter: (message: any) => string;
   translator: (id: number) => (source: string, previous: string, signal: AbortSignal) => Promise<string | null>;
   controllers: Map<number, AbortController>;
   button: (id: number, translating: boolean) => void;
@@ -39,20 +39,12 @@ interface Integration {
   error: (error: unknown) => void;
 }
 
-/** Arbitrary prompt regexes can match backwards when a later closing tag arrives.
- * Do not send incomplete text to an API if any applicable prompt regex is active.
- * The completed, filtered message can still be translated in parallel chunks.
- */
-export function shouldDeferForRegex(scripts: any[], placement: number, regexDisabled: boolean): boolean {
-  return (
-    !regexDisabled &&
-    scripts.some(
-      (script) =>
-        !script.disabled &&
-        script.promptOnly &&
-        script.placement?.includes(placement) &&
-        !(typeof script.minDepth === 'number' && script.minDepth > 0),
-    )
+export function currentProtectedRanges() {
+  const current = SillyTavern.getContext() as any;
+  return promptProtectedRanges(
+    regexEngine.getRegexScripts?.({ allowedOnly: true }) ?? [],
+    regexEngine.regex_placement?.AI_OUTPUT,
+    current.extensionSettings.disabledExtensions?.includes('regex') ?? false,
   );
 }
 
@@ -82,15 +74,10 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
     },
     chatId: () => chatIdentity(current()),
     message: (id) => current().chat[id],
-    source: integration.filter,
-    deferStreaming: () => {
-      if (typeof regexEngine.getRegexScripts !== 'function') return true;
-      return shouldDeferForRegex(
-        regexEngine.getRegexScripts({ allowedOnly: true }),
-        regexEngine.regex_placement.AI_OUTPUT,
-        current().extensionSettings.disabledExtensions?.includes('regex') ?? false,
-      );
-    },
+    // Jobs track raw source. Applying whole-message regexes here would discard
+    // and retranslate every already-completed part when generation finishes.
+    source: (message) => message.mes,
+    protection: currentProtectedRanges,
     translator: integration.translator,
     started: (id, controller) => {
       integration.controllers.set(id, controller);
@@ -158,7 +145,10 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
           signal?.addEventListener('abort', abort, { once: true });
           detachAbort = () => signal?.removeEventListener('abort', abort);
         }
-        runtime.stream((processor.continueMessage ?? '') + text, processor.messageId, processor.type);
+        // Match ST's unconditional line-end whitespace cleanup without calling
+        // cleanUpMessage a second time (output regex macros may have side effects).
+        const source = ((processor.continueMessage ?? '') + text).replace(/[^\S\r\n]+$/gm, '');
+        runtime.stream(source, processor.messageId, processor.type);
       } catch (error) {
         // Extension/UI failures must not break the main model's streaming reader.
         runtime.cancelAll();

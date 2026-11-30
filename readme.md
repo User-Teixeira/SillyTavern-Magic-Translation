@@ -104,14 +104,39 @@ during initialization. This does not remove translation of messages already sent
 the `Inputs/Both` auto modes for those messages, or the general `/magic-translate-text`
 command (which returns text and does not modify the composer).
 
-**Prompt regex compatibility:** if an applicable AI-output prompt regex is active,
-live translation waits for the whole response, applies the existing regex filter,
-then translates the filtered response in parallel parts. Arbitrary regexes may
-match earlier text only after a closing tag or the end of the response arrives;
-this fallback prevents incomplete excluded content from being sent to the
-translation API. Older hosts without regex-inspection support also use this
-fallback. Source placeholders (`prompt`, `message.mes`, `chat_1`) contain only
-the current part; earlier history is filtered before it is used as context.
+**Streaming regex and structure handling (0.1.3):** a prompt regex no longer
+pauses all translation. Ordinary text is dispatched at the configured boundary;
+a structural boundary can also flush a shorter ordinary prefix so that an open
+protected block does not hold back the text before it.
+
+* Fenced/inline code, HTML comments, individual HTML/XML tags (including quoted
+  attributes), and nested `{{...}}` macros are preserved verbatim without an API
+  request. An HTML wrapper does not hold back the narrative inside it.
+* Active AI-output prompt exclusion regexes with an empty replacement can also
+  define a protected range when they have literal start/end markers around one
+  lazy wildcard: for example `/<status>[\s\S]*?<\/status>/g` or
+  `/\[status\][\s\S]*?\[\/status\]/gi`. A dot wildcard requires `s`.
+  Case-insensitive markers and markers arriving across stream snapshots are supported.
+* A recognized open range is buffered from its start until its end arrives;
+  completed protected spans are kept in their original display positions. An
+  unfinished protected tail at EOF is preserved without sending it for translation.
+  Protected spans are also omitted from previous-source reference context.
+* Prompt regexes run on each completed **translatable segment**, before that
+  segment is sent to the API. Fully excluded segments are preserved without an
+  API call. The original message and protected spans remain intact for display.
+* Jobs track raw source spans. Finishing generation therefore does not compare
+  a whole-message regex result against already-translated raw parts or translate
+  those parts again. A genuine source-prefix rewrite cancels the affected job
+  and starts from the new snapshot immediately, rather than waiting until EOF.
+* This is segment-based behavior, not a promise of equivalence to running an
+  arbitrary regex over a whole response. Lookarounds, anchors, captures, greedy
+  patterns, macro-generated patterns, and other cross-segment dependencies are
+  not automatically converted into protected ranges. Configure such rules around
+  explicit start/end exclusions where needed. Older hosts without regex inspection
+  still translate live with built-in structure protection; custom exclusions cannot
+  be inferred on those hosts. Source placeholders (`prompt`, `message.mes`, `chat_1`)
+  contain only the filtered current segment. Whole-message translation with split
+  mode off retains its existing filtering behavior.
 
 The translation stop button cancels all active and queued parts for that message.
 Chat changes, swipe changes, message deletion and starting another main generation
@@ -119,8 +144,8 @@ cancel old split jobs; late responses cannot overwrite a different message/chat.
 If a part fails, the original message is kept and no incomplete translation is
 saved. A failed live job may be retried once when the final response arrives;
 otherwise use the translate button to retry. If the main stream rewrites a part that
-was already submitted, the live job is cancelled and translation restarts from
-the authoritative final text. Such restarts, repeated prompts/context and model
+was already submitted, the live job is cancelled and translation restarts immediately
+from the newest source snapshot. Such restarts, repeated prompts/context and model
 reasoning can add API usage. Parallelism itself does not multiply the source text.
 
 During the live display, only the active message body is observed to reapply the

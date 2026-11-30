@@ -1,4 +1,5 @@
 import { SplitOptions, SplitTranslation, SplitPreview } from './split-translation.js';
+import { ProtectedRange } from './split-protection.js';
 
 export interface SplitMessage {
   mes: string;
@@ -14,7 +15,7 @@ export interface SplitHost {
   chatId: () => unknown;
   message: (id: number) => SplitMessage | undefined;
   source: (message: SplitMessage) => string;
-  deferStreaming: (message: SplitMessage) => boolean;
+  protection?: () => ProtectedRange[];
   translator: (id: number) => (source: string, previous: string, signal: AbortSignal) => Promise<string | null>;
   started: (id: number, controller: AbortController) => void;
   ended: (id: number, controller: AbortController) => void;
@@ -63,14 +64,15 @@ export class SplitRuntime {
     const message = this.host.message(id);
     if (!message || message.is_user || message.is_system) return;
     this.generation.message = message;
-    if (this.host.deferStreaming(message)) return;
     let job = this.jobs.get(id);
     if (!job) job = this.start(id, true);
     if (!job) return;
     if (!this.owns(job) || !job.queue.update(text)) {
-      // Providers/cleanup may rewrite an earlier prefix. Wait for authoritative final text.
-      this.generation.deferred = true;
+      // A genuine source rewrite invalidates that job, not the rest of the stream.
+      // Start from the newest snapshot immediately; cancelled replies cannot commit.
       this.cancelJob(job);
+      const replacement = this.start(id, true);
+      replacement?.queue.update(text);
     }
   }
 
@@ -146,21 +148,25 @@ export class SplitRuntime {
     const message = this.host.message(id);
     if (!message) return;
     const translate = this.host.translator(id);
-    const queue = new SplitTranslation(this.host.options(), {
-      translate,
-      progress: (text, _completed, total, view) => {
-        if (this.owns(job) && (message as any).extra?.display_text === job.displaySnapshot)
-          this.host.preview(id, text, `Translated ${view.translatedParts}/${total} parts`, view);
+    const queue = new SplitTranslation(
+      this.host.options(),
+      {
+        translate,
+        progress: (text, _completed, total, view) => {
+          if (this.owns(job) && (message as any).extra?.display_text === job.displaySnapshot)
+            this.host.preview(id, text, `Translated ${view.translatedParts}/${total} parts`, view);
+        },
+        error: (error) => {
+          if (!this.owns(job)) return;
+          if (job.source === undefined && this.generation) this.generation.deferred = true;
+          if (job.source !== undefined) {
+            this.handled.set(message, { source: job.source, swipeId: job.swipeId });
+          }
+          this.host.error(error);
+        },
       },
-      error: (error) => {
-        if (!this.owns(job)) return;
-        if (job.source === undefined && this.generation) this.generation.deferred = true;
-        if (job.source !== undefined) {
-          this.handled.set(message, { source: job.source, swipeId: job.swipeId });
-        }
-        this.host.error(error);
-      },
-    });
+      this.host.protection?.(),
+    );
     const job: Job = {
       id,
       chatId: this.host.chatId(),
