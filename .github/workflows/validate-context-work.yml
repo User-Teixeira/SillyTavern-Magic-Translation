@@ -1,0 +1,36 @@
+name: Validate context and composer changes
+
+on:
+  push:
+    branches:
+      - 'codex/previous-context-no-composer-20261201'
+    paths-ignore:
+      - 'dist/**'
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --runInBand
+      - run: npx tsc --noEmit
+      - run: npm run build
+      - name: Save validated distribution on the work branch
+        shell: bash
+        run: |
+          git add dist/index.js dist/style.css
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'build: compile context controls and remove composer translation'
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
