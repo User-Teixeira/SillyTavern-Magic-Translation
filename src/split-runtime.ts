@@ -1,4 +1,4 @@
-import { SplitOptions, SplitTranslation } from './split-translation.js';
+import { SplitOptions, SplitTranslation, SplitPreview } from './split-translation.js';
 
 export interface SplitMessage {
   mes: string;
@@ -18,7 +18,7 @@ export interface SplitHost {
   translator: (id: number) => (source: string, previous: string, signal: AbortSignal) => Promise<string | null>;
   started: (id: number, controller: AbortController) => void;
   ended: (id: number, controller: AbortController) => void;
-  preview: (id: number, text: string, status: string) => void;
+  preview: (id: number, text: string, status: string, view?: SplitPreview) => void;
   clearPreview: (id: number) => void;
   save: (id: number, text: string) => Promise<void>;
   done: (id: number, automatic: boolean) => void;
@@ -148,8 +148,9 @@ export class SplitRuntime {
     const translate = this.host.translator(id);
     const queue = new SplitTranslation(this.host.options(), {
       translate,
-      progress: (text, completed, total) => {
-        if (this.owns(job)) this.host.preview(id, text, `Translated ${completed}/${total} parts`);
+      progress: (text, _completed, total, view) => {
+        if (this.owns(job) && (message as any).extra?.display_text === job.displaySnapshot)
+          this.host.preview(id, text, `Translated ${view.translatedParts}/${total} parts`, view);
       },
       error: (error) => {
         if (!this.owns(job)) return;
@@ -171,7 +172,6 @@ export class SplitRuntime {
     };
     this.jobs.set(id, job);
     this.host.started(id, queue.controller);
-    this.host.preview(id, '', 'Waiting for a complete translation part…');
     job.result = queue.completion.then(async (text) => {
       try {
         if (

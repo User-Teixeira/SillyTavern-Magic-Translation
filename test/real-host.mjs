@@ -39,7 +39,7 @@ const upstream = createServer(async (req, res) => {
     setTimeout(() => {
       emit('End.');
       res.end('data: [DONE]\n\n');
-    }, 900);
+    }, 1800);
   } else {
     const input = JSON.stringify(body.messages);
     const translation =
@@ -59,7 +59,7 @@ const upstream = createServer(async (req, res) => {
           }),
         );
       },
-      input.includes('Alpha source') ? 280 : 40,
+      input.includes('Alpha source') ? 450 : 40,
     );
   }
 });
@@ -85,7 +85,13 @@ server.stderr.on('data', (data) => {
   serverLog += data;
 });
 let browser;
-const report = { host: 'SillyTavern release', provider: 'local mock OpenAI server', checks: [], errors: [] };
+const report = {
+  streamFadeIn: process.env.ST_REVIEW_FADE_IN === '1',
+  host: 'SillyTavern release',
+  provider: 'local mock OpenAI server',
+  checks: [],
+  errors: [],
+};
 const check = (name, data = {}) => {
   report.checks.push({ name, ...data });
   console.log('PASS', name);
@@ -124,6 +130,11 @@ try {
       await page.locator('dialog[open] .popup-input:visible').fill('Review User');
       await page.locator('dialog[open] .popup-button-ok').click();
     }
+    await page.evaluate(async () => {
+      const { eventSource, event_types } = await import('/scripts/events.js');
+      // APP_READY is replayed by the host for late subscribers.
+      await new Promise((resolve) => eventSource.once(event_types.APP_READY, resolve));
+    });
     await page.waitForFunction(() => !!SillyTavern.getContext().SlashCommandParser.commands['magic-translate']);
   };
   await prepare(page);
@@ -151,14 +162,15 @@ try {
   });
   assert.equal(lifecycle.sentinelCalls, 1);
   check('desktop lifecycle: disable/enable/idempotence and other listener preservation', lifecycle);
-  await page.evaluate(async () => {
+  await page.evaluate(async (fadeIn) => {
     const ctx = SillyTavern.getContext();
     const core = await import('/script.js');
+    (await import('/scripts/power-user.js')).power_user.stream_fade_in = fadeIn;
     window.__hostReview = { core };
     const settings = ctx.extensionSettings.magicTranslation;
     settings.autoMode = 'none';
     settings.promptPresets.default.content = 'Translate only this fragment into English: {{prompt}}';
-    await ctx.getCharacters();
+    // The initial application load owns the character-list refresh. Do not race a second refresh.
     await ctx.selectCharacterById(0);
     if (SillyTavern.getContext().characterId === undefined) throw new Error('Character selection did not complete');
     $('#main_api').val('openai').trigger('change');
@@ -207,31 +219,66 @@ try {
       .catch((error) => {
         window.__generationError = error.message;
       });
-  });
+  }, process.env.ST_REVIEW_FADE_IN === '1');
   await page.waitForFunction(
-    () => document.querySelector('.magic_translation_preview_text')?.textContent.includes('First translation'),
+    () => {
+      const body = [...document.querySelectorAll('#chat .mes .mes_text')].at(-1);
+      return (
+        body?.hasAttribute('data-magic-translation-inline') &&
+        body.textContent.includes('Second translation') &&
+        body.textContent.includes('Alpha source')
+      );
+    },
+    null,
+    { timeout: 30000 },
+  );
+  const partial = await page.evaluate(() => {
+    const ctx = SillyTavern.getContext();
+    const body = [...document.querySelectorAll('#chat .mes .mes_text')].at(-1);
+    return {
+      text: body.textContent,
+      source: ctx.chat.at(-1).mes,
+      saved: ctx.chat.at(-1).extra.display_text,
+      panels: document.querySelectorAll('.magic_translation_preview').length,
+      header: body.closest('.mes').querySelector('.ch_name')?.textContent,
+    };
+  });
+  assert.ok(partial.text.indexOf('Alpha source') < partial.text.indexOf('Second translation'));
+  assert.ok(!partial.text.includes('Beta source'));
+  assert.ok(!partial.header.includes('Second translation'));
+  assert.equal(partial.saved, undefined);
+  assert.equal(partial.panels, 0);
+  check('out-of-order chunk replaces its own source span inside the bubble without changing saved source', partial);
+  await page.waitForFunction(
+    () => [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.textContent.includes('First translation'),
     null,
     { timeout: 30000 },
   );
   const live = await page.evaluate(() => ({
     done: window.__generationDone,
     active: !!SillyTavern.getContext().streamingProcessor,
-    text: document.querySelector('.magic_translation_preview_text')?.textContent,
+    text: [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.textContent,
   }));
   assert.equal(live.done, false);
   assert.equal(live.active, true);
-  check('real main stream overlaps translation with ordered live preview', live);
+  assert.ok(live.text.indexOf('First translation') < live.text.indexOf('Second translation'));
+  check('real main stream overlaps translation inside the message body', live);
   await page.screenshot({ path: artifacts + '/desktop-live.png' });
   await page.waitForFunction(() => window.__generationDone || window.__generationError, null, { timeout: 30000 });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.waitForTimeout(150);
   const saved = await page.evaluate(() => {
     const ctx = SillyTavern.getContext();
     const message = ctx.chat.at(-1);
+    const body = [...document.querySelectorAll('#chat .mes .mes_text')].at(-1);
     return {
       error: window.__generationError,
       source: message.mes,
       display: message.extra.display_text,
       swipeDisplay: message.swipe_info?.[message.swipe_id]?.extra?.display_text,
-      previews: document.querySelectorAll('.magic_translation_preview').length,
+      visibleText: body.textContent,
+      inlineActive: body.hasAttribute('data-magic-translation-inline'),
+      panels: document.querySelectorAll('.magic_translation_preview').length,
     };
   });
   assert.equal(saved.error, undefined);
@@ -239,8 +286,16 @@ try {
   assert.ok(saved.display.includes('First translation'));
   assert.ok(saved.display.indexOf('First translation') < saved.display.indexOf('Second translation'));
   assert.equal(saved.swipeDisplay, saved.display);
-  assert.equal(saved.previews, 0);
-  check('final source preserved; display and active swipe saved; preview removed', saved);
+  assert.equal(saved.panels, 0);
+  assert.equal(saved.inlineActive, false);
+  assert.ok(
+    saved.visibleText.includes('First translation') &&
+      saved.visibleText.includes('Second translation') &&
+      saved.visibleText.includes('Final translation'),
+  );
+  assert.ok(!saved.visibleText.includes('Alpha source') && !saved.visibleText.includes('Beta source'));
+  check('final translation remains visible in the actual DOM after generation and next paints', saved);
+  await page.screenshot({ path: artifacts + '/desktop-final.png' });
   const beforeOff = requests.length;
   await page.evaluate(async () => {
     const ctx = SillyTavern.getContext();
@@ -285,6 +340,7 @@ try {
   const measured = await mobile.evaluate(() => {
     const root = document.querySelector('.magic-translation-settings');
     return {
+      panelWidth: root.getBoundingClientRect().width,
       panelHeight: root.getBoundingClientRect().height,
       profileWidth: root.querySelector('.profile').getBoundingClientRect().width,
       overflowingControls: [...root.querySelectorAll('input,select,textarea')].filter(
@@ -300,6 +356,98 @@ try {
   assert.equal(mobileState.restoredProfile, 'mock-translator');
   check('mobile emulation: one panel, saved settings restored, controls fit viewport', mobileState);
   await mobile.screenshot({ path: artifacts + '/mobile-settings.png' });
+  await mobile.locator('#extensions-settings-button .drawer-toggle').click();
+  await mobile.evaluate(async () => {
+    const ctx = SillyTavern.getContext();
+    const core = await import('/script.js');
+    const settings = ctx.extensionSettings.magicTranslation;
+    settings.autoMode = 'none';
+    await ctx.selectCharacterById(0);
+    Object.assign(settings, {
+      autoMode: 'responses',
+      splitTranslation: true,
+      splitChunkChars: 100,
+      splitContextChars: 0,
+    });
+    $('#main_api').val('openai').trigger('change');
+    Object.assign(ctx.chatCompletionSettings, {
+      chat_completion_source: 'custom',
+      custom_url: 'http://127.0.0.1:8124/v1',
+      custom_model: 'mock-model',
+      stream_openai: true,
+    });
+    core.setOnlineStatus('mock-model');
+    document.querySelector('#send_textarea').value = 'Mobile review request';
+    window.__mobileDone = false;
+    window.__mobileRequest = ctx
+      .generate('normal')
+      .then(() => {
+        window.__mobileDone = true;
+      })
+      .catch((e) => {
+        window.__mobileError = e.message;
+      });
+  });
+  await mobile.waitForFunction(
+    () => [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.textContent.includes('First translation'),
+    null,
+    { timeout: 30000 },
+  );
+  const mobileLive = await mobile.evaluate(() => ({
+    done: window.__mobileDone,
+    text: [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.textContent,
+    panels: document.querySelectorAll('.magic_translation_preview').length,
+  }));
+  assert.equal(mobileLive.done, false);
+  assert.equal(mobileLive.panels, 0);
+  await mobile.screenshot({ path: artifacts + '/mobile-live.png' });
+  await mobile.waitForFunction(() => window.__mobileDone || window.__mobileError, null, { timeout: 30000 });
+  await mobile.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const mobileFinal = await mobile.evaluate(() => ({
+    error: window.__mobileError,
+    text: [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.textContent,
+  }));
+  assert.equal(mobileFinal.error, undefined);
+  assert.ok(mobileFinal.text.includes('First translation') && !mobileFinal.text.includes('Alpha source'));
+  check('mobile touch viewport: inline translation during generation and final visible DOM', mobileFinal);
+  await mobile.screenshot({ path: artifacts + '/mobile-final.png' });
+  await page.evaluate(() => {
+    const ctx = SillyTavern.getContext();
+    ctx.extensionSettings.magicTranslation.splitTranslation = true;
+    document.querySelector('#send_textarea').value = 'Disable during live preview';
+    window.__disableDone = false;
+    window.__disableGeneration = ctx.generate('normal').then(() => {
+      window.__disableDone = true;
+    });
+  });
+  await page.waitForFunction(
+    () => [...document.querySelectorAll('#chat .mes .mes_text')].at(-1)?.hasAttribute('data-magic-translation-inline'),
+    null,
+    { timeout: 30000 },
+  );
+  await page.evaluate(async () => {
+    const manager = await import('/scripts/extensions.js');
+    await manager.disableExtension('third-party/SillyTavern-Magic-Translation', false);
+  });
+  await page.waitForFunction(() => window.__disableDone, null, { timeout: 30000 });
+  await page.waitForTimeout(100);
+  const disabled = await page.evaluate(() => {
+    const ctx = SillyTavern.getContext();
+    const body = [...document.querySelectorAll('#chat .mes .mes_text')].at(-1);
+    return {
+      text: body.textContent,
+      active: body.hasAttribute('data-magic-translation-inline'),
+      display: ctx.chat.at(-1).extra.display_text,
+    };
+  });
+  assert.equal(disabled.active, false);
+  assert.equal(disabled.display, undefined);
+  assert.ok(
+    disabled.text.includes('Alpha source') &&
+      disabled.text.includes('Beta source') &&
+      !disabled.text.includes('translation'),
+  );
+  check('disable during live preview restores source and no late translation reappears', disabled);
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack;

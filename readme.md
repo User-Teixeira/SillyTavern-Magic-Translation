@@ -11,7 +11,7 @@ A [SillyTavern](https://docs.sillytavern.app/) extension that provides real-time
 *   **Customizable Prompts:** Create and manage multiple prompt presets to fine-tune translation results.
 *   **Automatic Translation:** Automatically translate incoming responses, outgoing messages, or both.
 *   **Manual Translation:** On-demand translation via a button on each message or with slash commands.
-*   **Optional Split Translation:** Translate response parts in parallel, with live previews while the main model is streaming. Disabled by default.
+*   **Optional Split Translation:** Translate response parts in parallel, replacing translated parts inside the message body while the main model is streaming. Disabled by default.
 *   **Slash Commands:**
     *   `/magic-translate [message_id]`: Translates a specific message. Defaults to the last message.
     *   `/magic-translate-text <text>`: Translates any text you provide.
@@ -75,9 +75,11 @@ Saved profiles and prompts are not reset.
   `{{previous_source}}`; otherwise it is prepended as reference-only text.
 
 For live translation, enable streaming on the **main chat connection** and select
-automatic response translation (`Responses` or `Both`). Completed parts appear in
-a separate text preview below the original response. After all parts finish, the
-normal formatted translation is saved in `extra.display_text`; the original
+automatic response translation (`Responses` or `Both`). Completed parts replace
+their corresponding source spans inside the message body, even when a later part finishes first. Parts still being translated and
+newly arriving text remain in the source language. The mixed display uses the
+host formatting pipeline; no separate preview panel is added. After all parts
+finish, the normal formatted translation is saved in `extra.display_text`; the original
 `mes` is preserved for the model. Manual and non-streaming response translations
 also use the split queue when this option is on. Input translation retains its
 existing single-request behavior, including the input button's separate prompt.
@@ -100,6 +102,11 @@ otherwise use the translate button to retry. If the main stream rewrites a part 
 was already submitted, the live job is cancelled and translation restarts from
 the authoritative final text. Such restarts, repeated prompts/context and model
 reasoning can add API usage. Parallelism itself does not multiply the source text.
+
+During the live display, only the active message body is observed to reapply the
+preview after host streaming redraws. Cancellation or disabling removes that
+observer, cancels pending animation frames and restores the stored message.
+No partial translation is saved to chat history.
 
 Development checks: `npm ci`, `npm test -- --runInBand`, `npx tsc --noEmit`,
 and `npm run build`. Tests use a mocked SillyTavern host and make no paid API calls.

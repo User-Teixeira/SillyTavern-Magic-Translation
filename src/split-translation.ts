@@ -113,8 +113,15 @@ interface Chunk {
 
 export interface SplitCallbacks {
   translate: (source: string, previousSource: string, signal: AbortSignal) => Promise<string | null>;
-  progress: (text: string, completed: number, total: number) => void;
+  progress: (text: string, completed: number, total: number, view: SplitPreview) => void;
   error?: (error: unknown) => void;
+}
+
+export interface SplitPreview {
+  /** Whole display, in source order: completed translations replace only their own spans. */
+  text: string;
+  source: string;
+  translatedParts: number;
 }
 
 /** One independent, cancellable translation queue per message. Feed cumulative snapshots,
@@ -169,6 +176,7 @@ export class SplitTranslation {
     }
     this.sealed = final;
     this.pump();
+    this.publish();
     return true;
   }
 
@@ -206,14 +214,7 @@ export class SplitTranslation {
       chunk.translation = chunk.source.trim()
         ? (chunk.source.match(/^\s*/)?.[0] ?? '') + translated.trim() + (chunk.source.match(/\s*$/)?.[0] ?? '')
         : chunk.source;
-      let text = '';
-      let completed = 0;
-      for (const part of this.chunks) {
-        if (part.translation === undefined) break;
-        text += part.translation;
-        completed += 1;
-      }
-      this.callbacks.progress(text, completed, this.chunks.length);
+      this.publish();
     } catch (error) {
       if (!this.settled) {
         this.abort();
@@ -223,5 +224,23 @@ export class SplitTranslation {
       this.active -= 1;
       this.pump();
     }
+  }
+
+  private publish(): void {
+    if (this.settled) return;
+    const translatedParts = this.chunks.filter((part) => part.translation !== undefined).length;
+    if (translatedParts === 0) return;
+    let text = '';
+    let completed = 0;
+    for (const part of this.chunks) {
+      if (part.translation === undefined) break;
+      text += part.translation;
+      completed += 1;
+    }
+    this.callbacks.progress(text, completed, this.chunks.length, {
+      text: this.chunks.map((part) => part.translation ?? part.source).join('') + this.source.slice(this.consumed),
+      source: this.source,
+      translatedParts,
+    });
   }
 }

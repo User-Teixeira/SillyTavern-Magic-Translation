@@ -5,23 +5,6 @@
   width: 100%;
 }
 
-.magic_translation_preview {
-  margin: 0.75em 0;
-  padding: 0.75em;
-  border-left: 3px solid var(--SmartThemeQuoteColor, #888);
-  background: var(--SmartThemeBlurTintColor, transparent);
-  border-radius: 4px;
-}
-.magic_translation_preview .magic_translation_preview_status {
-  opacity: 0.7;
-  font-size: 0.85em;
-  margin-bottom: 0.5em;
-}
-.magic_translation_preview .magic_translation_preview_text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .magic-translation-settings .split_translation_options {
   display: flex;
   flex-direction: column;

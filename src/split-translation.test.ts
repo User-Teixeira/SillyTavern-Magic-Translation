@@ -63,6 +63,23 @@ describe('split boundaries', () => {
 });
 
 describe('translation queue', () => {
+  it('places out-of-order translations at their own source spans and retains the growing raw tail', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    let calls = 0;
+    const progress = jest.fn();
+    const queue = new SplitTranslation(options, { translate: () => [first, second][calls++].promise, progress });
+    queue.update('First!\nSecond!\nTail');
+    second.resolve('두 번째');
+    await tick();
+    expect(progress.mock.calls.at(-1)?.[3].text).toBe('First!\n두 번째\nTail');
+    queue.update('First!\nSecond!\nTail grows');
+    expect(progress.mock.calls.at(-1)?.[3].text).toBe('First!\n두 번째\nTail grows');
+    first.resolve('첫 번째');
+    await tick();
+    expect(progress.mock.calls.at(-1)?.[3].text).toBe('첫 번째\n두 번째\nTail grows');
+    queue.abort();
+  });
   it('starts translation before generation ends, caps parallelism and publishes in source order', async () => {
     const first = deferred<string>();
     const second = deferred<string>();

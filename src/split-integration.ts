@@ -1,8 +1,9 @@
-import { context } from './config.js';
+import { context, st_updateMessageBlock } from './config.js';
 import { SplitRuntime } from './split-runtime.js';
 import { normalizeSplitOptions, SplitBoundary } from './split-translation.js';
 import { ExtensionResources } from './resources.js';
 import { chatIdentity } from './message-state.js';
+import { InlinePreview } from './inline-preview.js';
 // Resolved relative to dist/index.js by SillyTavern at runtime.
 // @ts-ignore
 import * as regexEngine from '../../../regex/engine.js';
@@ -36,25 +37,6 @@ interface Integration {
   error: (error: unknown) => void;
 }
 
-function preview(id: number, text: string, status: string): void {
-  const message = document.querySelector(`#chat .mes[mesid="${id}"]`);
-  if (!message) return;
-  let panel = message.querySelector('.magic_translation_preview');
-  if (!panel) {
-    panel = document.createElement('section');
-    panel.className = 'magic_translation_preview';
-    const label = document.createElement('div');
-    label.className = 'magic_translation_preview_status';
-    const content = document.createElement('div');
-    content.className = 'magic_translation_preview_text';
-    panel.append(label, content);
-    message.querySelector('.mes_text')?.insertAdjacentElement('afterend', panel);
-  }
-  panel.querySelector('.magic_translation_preview_status')!.textContent = status;
-  // Treat API output as text, not HTML. Full ST markdown rendering happens on final save.
-  panel.querySelector('.magic_translation_preview_text')!.textContent = text;
-}
-
 /** Arbitrary prompt regexes can match backwards when a later closing tag arrives.
  * Do not send incomplete text to an API if any applicable prompt regex is active.
  * The completed, filtered message can still be translated in parallel chunks.
@@ -74,6 +56,16 @@ export function shouldDeferForRegex(scripts: any[], placement: number, regexDisa
 
 export function installSplitTranslation(integration: Integration): SplitRuntime {
   const current = () => SillyTavern.getContext() as any;
+  const inline = new InlinePreview({
+    current,
+    format: (text, message, id) =>
+      current().messageFormatting?.(text, message.name, message.is_system, message.is_user, id, {}, false),
+    refresh: (id) => {
+      const message = current().chat[id];
+      if (message) st_updateMessageBlock(id, message);
+    },
+  });
+  integration.resources.add(() => inline.dispose());
   const runtime = new SplitRuntime({
     enabled: () => integration.settings().splitTranslation === true,
     automatic: integration.automatic,
@@ -107,9 +99,14 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
       integration.controllers.delete(id);
       integration.button(id, false);
     },
-    preview,
-    clearPreview: (id) => document.querySelector(`#chat .mes[mesid="${id}"] .magic_translation_preview`)?.remove(),
-    save: integration.save,
+    preview: (id, _text, _status, view) => {
+      if (view) inline.update(id, view.text);
+    },
+    clearPreview: (id) => inline.clear(id),
+    save: async (id, text) => {
+      await integration.save(id, text);
+      inline.commit(id, text);
+    },
     done: integration.done,
     error: integration.error,
   });
