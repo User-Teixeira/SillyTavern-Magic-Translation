@@ -3,6 +3,7 @@ import { firstProtectedSpan, referenceText } from './tag-protection.js';
 export type SplitBoundary = 'sentence' | 'line' | 'paragraph';
 
 export interface SplitOptions {
+  streaming?: boolean;
   chunkChars: number;
   concurrency: number;
   contextChars: number;
@@ -58,10 +59,16 @@ interface Chunk {
   source: string;
   previousSource: string;
   translation?: string;
+  partial?: string;
 }
 
 export interface SplitCallbacks {
-  translate: (source: string, previousSource: string, signal: AbortSignal) => Promise<string | null>;
+  translate: (
+    source: string,
+    previousSource: string,
+    signal: AbortSignal,
+    preview?: (text: string) => void,
+  ) => Promise<string | null>;
   progress: (text: string, completed: number, total: number, view: SplitPreview) => void;
   error?: (error: unknown) => void;
 }
@@ -151,7 +158,18 @@ export class SplitTranslation {
   private async run(chunk: Chunk): Promise<void> {
     try {
       const translated = chunk.source.trim()
-        ? await this.callbacks.translate(chunk.source, chunk.previousSource, this.controller.signal)
+        ? await this.callbacks.translate(
+            chunk.source,
+            chunk.previousSource,
+            this.controller.signal,
+            this.options.streaming
+              ? (text) => {
+                  if (this.settled || chunk.translation !== undefined) return;
+                  chunk.partial = (chunk.source.match(/^\s*/)?.[0] ?? '') + text.trimStart();
+                  this.publish();
+                }
+              : undefined,
+          )
         : chunk.source;
       if (this.settled) return;
       if (translated === null || (chunk.source.trim() && !translated.trim()))
@@ -182,6 +200,17 @@ export class SplitTranslation {
       if (part.translation === undefined) break;
       text += part.translation;
       completed += 1;
+    }
+    if (this.options.streaming) {
+      // Buffer later chunks until their predecessors are complete.
+      this.callbacks.progress(text, completed, this.chunks.length, {
+        text: text + (this.chunks[completed]?.partial ?? ''),
+        source: this.source,
+        translatedParts,
+        pendingParts: [],
+        totalParts: this.sealed ? this.chunks.length : undefined,
+      });
+      return;
     }
     let display = '';
     const pendingParts: SplitPreview['pendingParts'] = [];

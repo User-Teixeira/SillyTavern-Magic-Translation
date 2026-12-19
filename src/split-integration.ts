@@ -10,7 +10,7 @@ interface Integration {
   resources: ExtensionResources;
   settings: () => SplitSettings;
   automatic: (message: any) => boolean;
-  translator: (id: number) => (source: string, previous: string, signal: AbortSignal) => Promise<string | null>;
+  translator: (id: number) => import('./split-translation.js').SplitCallbacks['translate'];
   controllers: Map<number, AbortController>;
   button: (id: number, translating: boolean) => void;
   save: (id: number, text: string) => Promise<void>;
@@ -35,12 +35,15 @@ export function installSplitTranslation(integration: Integration): SplitRuntime 
     automatic: integration.automatic,
     options: () => {
       const settings = integration.settings();
-      return normalizeSplitOptions({
-        chunkChars: settings.splitChunkChars,
-        concurrency: settings.splitConcurrency,
-        contextChars: settings.splitUseContext ? settings.splitContextChars : 0,
-        boundary: settings.splitBoundary,
-      });
+      return {
+        streaming: settings.streamTranslation,
+        ...normalizeSplitOptions({
+          chunkChars: settings.splitChunkChars,
+          concurrency: settings.splitConcurrency,
+          contextChars: settings.splitUseContext ? settings.splitContextChars : 0,
+          boundary: settings.splitBoundary,
+        }),
+      };
     },
     chatId: () => chatIdentity(current()),
     message: (id) => current().chat[id],

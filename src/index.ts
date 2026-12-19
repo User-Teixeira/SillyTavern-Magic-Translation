@@ -44,9 +44,20 @@ function makeTranslator(id: number) {
     is_system: message.is_system,
   }));
   const nextContext = createSplitContext(previous, options.splitContextChars, options.splitUseContext);
-  return async (source: string, prior: string, signal: AbortSignal) => {
+  return async (source: string, prior: string, signal: AbortSignal, preview?: (text: string) => void) => {
     const prompt = renderPromptTemplate(options.prompt, source, nextContext(prior).previousSource);
-    const response = await sendGenerateRequest(options.profile, prompt, signal);
+    const response = await sendGenerateRequest(
+      options.profile,
+      prompt,
+      signal,
+      preview &&
+        ((text) => {
+          if (!options.filterCodeBlock) return preview(text);
+          // Hide the wrapper while its opening language label or closing fence is incomplete.
+          const body = text.replace(/^\s*`{1,3}[^`\n]*?(?:\n|$)/, '');
+          preview(body.replace(/\n?`{1,3}\s*$/, '').trimStart());
+        }),
+    );
     if (signal.aborted || response === null) return null;
     if (!options.filterCodeBlock) return response;
     const match = response.match(/^(?:[^`]*?)\n?```[^\n]*\n([\s\S]*?)```(?![\s\S]*```)/);
@@ -147,6 +158,14 @@ async function initialize(token: number): Promise<void> {
     .on('change', function () {
       runtime?.cancelAll();
       settings.filterCodeBlock = $(this).prop('checked');
+      persist();
+    });
+  root
+    .find('.stream_translation')
+    .prop('checked', settings.streamTranslation === true)
+    .on('change', function () {
+      runtime?.cancelAll();
+      settings.streamTranslation = $(this).prop('checked');
       persist();
     });
   root

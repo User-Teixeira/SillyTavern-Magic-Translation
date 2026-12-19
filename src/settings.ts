@@ -1,6 +1,7 @@
 import { normalizeSplitOptions } from './split-translation.js';
 
 export interface SplitSettings {
+  streamTranslation?: boolean;
   splitChunkChars: number;
   splitConcurrency: number;
   splitContextChars: number;
@@ -14,7 +15,7 @@ export interface TranslationSettings extends SplitSettings {
   filterCodeBlock: boolean;
   autoMode: 'none' | 'responses' | 'inputs' | 'both';
 }
-export const VERSION = '0.2.4';
+export const VERSION = '0.2.5';
 export const DEFAULT_SPLIT_SETTINGS: SplitSettings = {
   splitChunkChars: 2000,
   splitConcurrency: 2,
@@ -57,6 +58,7 @@ export function readSettings(old: any = {}): TranslationSettings {
   });
   return {
     version: VERSION,
+    streamTranslation: old.streamTranslation === true,
     profile: typeof old.profile === 'string' ? old.profile : '',
     prompt,
     filterCodeBlock: old.filterCodeBlock ?? preset?.filterCodeBlock ?? true,

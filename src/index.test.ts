@@ -293,3 +293,72 @@ it('uses the last two messages for first-part context and supports turning refer
   await emit('character_message_rendered', 3);
   expect(mockSend.mock.calls[0][1][0].content).toBe('REF=\nTEXT=New request');
 });
+
+const paintFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+it('collapses the body, streams cumulative text in order and saves only the completed translation', async () => {
+  expect($('.stream_translation').prop('checked')).toBe(false);
+  $('.stream_translation').prop('checked', true).trigger('change');
+  expect(mockContext.extensionSettings.magicTranslation.streamTranslation).toBe(true);
+  $('.mes_text').text(first + second);
+  let start!: () => void;
+  let finish!: () => void;
+  const ready = new Promise<void>((resolve) => (start = resolve));
+  const end = new Promise<void>((resolve) => (finish = resolve));
+  mockSend
+    .mockResolvedValueOnce(async function* () {
+      await ready;
+      yield { text: '```md\n하' };
+      yield { text: '```md\n하나' };
+      await end;
+      yield { text: '```md\n하나!\n```' };
+    })
+    .mockResolvedValueOnce({ content: '둘' });
+  const job = emit('character_message_rendered', 0);
+  await tick();
+  await paintFrame();
+  expect(mockSend.mock.calls[0][3].stream).toBe(true);
+  expect($('.mes_text').text()).toBe('');
+  start();
+  await tick();
+  await paintFrame();
+  expect($('.mes_text').text()).toBe('하나');
+  expect(mockContext.chat[0].extra.display_text).toBeUndefined();
+  expect(mockContext.saveChat).not.toHaveBeenCalled();
+  finish();
+  await job;
+  expect($('.mes_text').text()).toBe('하나!\n둘\n');
+  expect(mockContext.chat[0].mes).toBe(first + second);
+  expect(mockContext.saveChat).toHaveBeenCalledTimes(1);
+});
+it('restores the original when manual streaming stops and ignores late tokens', async () => {
+  $('.stream_translation').prop('checked', true).trigger('change');
+  mockContext.chat[0].mes = 'Original';
+  $('.mes_text').text('Original');
+  let finish!: () => void;
+  const end = new Promise<void>((resolve) => (finish = resolve));
+  mockSend.mockResolvedValue(async function* () {
+    yield { text: '미완' };
+    await end;
+    yield { text: '미완성' };
+  });
+  $('#chat .mes').append('<div class="mes_magic_translation_button"></div>');
+  $('.mes_magic_translation_button').trigger('click');
+  await tick();
+  await paintFrame();
+  expect($('.mes_text').text()).toBe('미완');
+  $('.mes_magic_translation_button').trigger('click');
+  finish();
+  await tick();
+  await paintFrame();
+  expect($('.mes_text').text()).toBe('Original');
+  expect(mockContext.saveChat).not.toHaveBeenCalled();
+});
+it('retries once without streaming when the provider rejects stream mode', async () => {
+  $('.stream_translation').prop('checked', true).trigger('change');
+  mockContext.chat[0].mes = 'Original';
+  mockSend.mockRejectedValueOnce(new Error('Streaming not supported'));
+  await emit('character_message_rendered', 0);
+  expect(mockSend).toHaveBeenCalledTimes(2);
+  expect(mockSend.mock.calls[1][3].stream).toBeUndefined();
+  expect($('.mes_text').text()).toBe('번역');
+});

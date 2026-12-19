@@ -14,7 +14,7 @@ export interface SplitHost {
   chatId: () => unknown;
   message: (id: number) => SplitMessage | undefined;
   source: (message: SplitMessage) => string;
-  translator: (id: number) => (source: string, previous: string, signal: AbortSignal) => Promise<string | null>;
+  translator: (id: number) => import('./split-translation.js').SplitCallbacks['translate'];
   started: (id: number, controller: AbortController) => void;
   ended: (id: number, controller: AbortController) => void;
   preview: (id: number, text: string, status: string, view?: SplitPreview) => void;
